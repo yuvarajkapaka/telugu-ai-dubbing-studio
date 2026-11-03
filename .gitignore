@@ -6,7 +6,7 @@
 
 # Python virtual environments
 
-.venv/
+.venv*/
 venv/
 env/
 
@@ -48,12 +48,17 @@ temp/
 tmp/
 processed/
 generated_audio/
+jobs/
 *.wav
 *.mp3
 *.m4a
+*.aac
+*.flac
+*.ogg
 *.mp4
 *.mkv
 *.mov
+*.webm
 
 # Model files and caches
 
