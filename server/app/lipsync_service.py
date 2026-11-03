@@ -20,7 +20,13 @@ class VisualLipSyncError(Exception):
 class VisualLipSyncService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.model_path = Path(__file__).resolve().parents[1] / "models" / "wav2lip" / "wav2lip_gan.pth"
+        default_model_path = Path(__file__).resolve().parents[1] / "models" / "wav2lip" / "wav2lip_gan.pth"
+        configured_model_path = settings.wav2lip_model_path
+        self.model_path = (
+            Path(configured_model_path).expanduser().resolve()
+            if configured_model_path
+            else default_model_path
+        )
         self.yunet_path = (
             Path(__file__).resolve().parents[1] / "models" / "wav2lip" / "face_detection_yunet_2023mar.onnx"
         )

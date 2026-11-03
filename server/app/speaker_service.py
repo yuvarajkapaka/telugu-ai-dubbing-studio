@@ -114,7 +114,8 @@ class SpeakerDiarizationService:
         return assignments, turns
 
     def _run_worker(self, audio_path: Path, token: str | None = None) -> list[SpeakerTurn]:
-        stderr_path = audio_path.parent / "diarization-worker.log"
+        stderr_path = self.settings.job_output_dir / "diarization-worker.log"
+        stderr_path.parent.mkdir(parents=True, exist_ok=True)
         if self._worker is None or self._worker.poll() is not None:
             if self._worker is not None and self._worker.poll() is not None:
                 self._worker = None

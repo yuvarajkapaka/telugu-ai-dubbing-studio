@@ -271,20 +271,28 @@ class VisualLipSyncWorker:
         sample_step = 2
         sampled_detections: dict[int, tuple[tuple[int, int, int, int], np.ndarray] | None] = {}
 
-        # Track active speaker face coordinates to handle multi-speaker scenes
-        speaker_face_anchors: dict[str, tuple[float, float, float]] = {}  # speaker_id -> (cx, cy, size)
+        # Track active speaker face coordinates to handle multi-speaker scenes.
+        # Segments are ordered, so advance a cursor instead of scanning every segment per frame.
+        speaker_face_anchors: dict[str, tuple[float, float, float]] = {}
+        segment_windows = []
+        for segment in segments:
+            start = float(segment.get("start", segment.get("original_speech_start", 0.0)))
+            end = start + float(
+                segment.get("final_output_duration_seconds", segment.get("original_duration_seconds", 0.0))
+            )
+            segment_windows.append((start, end, segment))
+        segment_cursor = 0
+        ambiguous_multi_face_frames_skipped = 0
 
         for i in range(0, len(all_frames), sample_step):
             t_sec = i / fps
+            while segment_cursor < len(segment_windows) and t_sec > segment_windows[segment_cursor][1]:
+                segment_cursor += 1
             active_seg: dict[str, Any] | None = None
-            for s in segments:
-                s_start = float(s.get("start", s.get("original_speech_start", 0.0)))
-                s_end = s_start + float(
-                    s.get("final_output_duration_seconds", s.get("original_duration_seconds", 0.0))
-                )
-                if s_start <= t_sec <= s_end:
-                    active_seg = s
-                    break
+            if segment_cursor < len(segment_windows):
+                start, end, candidate = segment_windows[segment_cursor]
+                if start <= t_sec <= end:
+                    active_seg = candidate
 
             if active_seg is not None:
                 spk_id = str(active_seg.get("speaker_id", "speaker-1"))
@@ -305,7 +313,11 @@ class VisualLipSyncWorker:
 
                             chosen = min(faces, key=_dist_to_anchor)
                         else:
-                            chosen = max(faces, key=lambda f: f[2] * f[3])
+                            # Do not guess that the largest face is the active speaker.
+                            # Wait until a single-face frame establishes this speaker's anchor.
+                            sampled_detections[i] = None
+                            ambiguous_multi_face_frames_skipped += 1
+                            continue
 
                     box = chosen[0:4].astype(int)
                     fx, fy, fw, fh = box
@@ -634,6 +646,7 @@ class VisualLipSyncWorker:
             "total_time_s": round(total_time, 3),
             "processed_frames": len(all_frames),
             "lip_synced_frames": len(infer_indices),
+            "ambiguous_multi_face_frames_skipped": ambiguous_multi_face_frames_skipped,
             "peak_vram_mb": round(peak_vram_mb, 1),
             "device": str(self.device),
         }

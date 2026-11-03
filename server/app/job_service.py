@@ -67,6 +67,7 @@ class DubbingJobService:
         self.transcription_service = WhisperTranscriptionService(settings)
         self.tts_service = IndicF5TTSService(settings)
         self.lipsync_service = VisualLipSyncService(settings)
+        self.reference_selector = AutomaticReferenceSelector(settings)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dubbing-job")
         self.jobs: dict[str, DubbingJob] = {}
         self.lock = threading.Lock()
@@ -130,22 +131,30 @@ class DubbingJobService:
             clean_accompaniment_path: Path | None = None
             vocals_path: Path | None = None
 
-            # Stage 2: Demucs background separation
-            try:
-                self._update(job, stage="Separating vocals and accompaniment", progress=15)
-                t0 = time.perf_counter()
-                vocals_path, accompaniment_path = separate_audio(
-                    audio_path,
-                    job.directory / "stems",
-                    self.settings,
-                )
-                analysis_audio = vocals_path
-                stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
-            except DemucsError as exc:
-                stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
+            # Stage 2: Demucs separation is unnecessary when the user mutes the source mix.
+            if original_audio_level > 0:
+                try:
+                    self._update(job, stage="Separating vocals and accompaniment", progress=15)
+                    t0 = time.perf_counter()
+                    vocals_path, accompaniment_path = separate_audio(
+                        audio_path,
+                        job.directory / "stems",
+                        self.settings,
+                    )
+                    analysis_audio = vocals_path
+                    stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
+                except DemucsError as exc:
+                    stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
+                    job.warnings.append(
+                        f"Demucs source separation failed or unavailable ({exc}). "
+                        "Original audio was muted rather than leaking original dialogue."
+                    )
+            else:
+                self._update(job, stage="Skipping accompaniment separation", progress=15)
+                stage_timings["demucs_separation_seconds"] = 0.0
                 job.warnings.append(
-                    f"Demucs source separation failed or unavailable ({exc}). "
-                    "Original audio was muted rather than leaking original dialogue."
+                    "Accompaniment separation was skipped because its output level is zero; "
+                    "transcription and voice-reference selection use the full source mix."
                 )
 
             # Stage 3: Transcription
@@ -165,7 +174,7 @@ class DubbingJobService:
             # Stage 4 & 5: Speaker diarization and reference audio extraction
             self._update(job, stage="Detecting speakers and selecting references", progress=28)
             t0 = time.perf_counter()
-            selection = AutomaticReferenceSelector(self.settings).select(
+            selection = self.reference_selector.select(
                 analysis_audio,
                 transcription.segments,
                 job.directory,
@@ -217,7 +226,7 @@ class DubbingJobService:
                 except Exception as exc:
                     logger.warning("Gated vocals merge failed: %s; using accompaniment directly", exc)
                     clean_accompaniment_path = accompaniment_path
-            elif accompaniment_path is None:
+            elif accompaniment_path is None and original_audio_level > 0:
                 job.warnings.append(
                     "Original audio was muted because source dialogue/background separation "
                     "is unavailable; the background-audio level setting was not applied."
@@ -252,45 +261,46 @@ class DubbingJobService:
                 for i, s in enumerate(transcription.segments)
             ]
 
-            translated: list[dict[str, Any]] = []
+            translation_inputs: list[dict[str, Any]] = []
             for index, segment in enumerate(transcription.segments):
-                context = " ".join(
-                    item.text for item in transcription.segments[max(0, index - 1): index + 2]
-                )
                 slot = compute_effective_slot(
                     segment_slot_info,
                     index,
                     total_duration_s=total_duration_s,
                 )
                 budget = compute_speech_budget(slot)
-                guidance = get_timing_guidance(slot)
-
-                text_lower = segment.text.lower()
-                suspicious_note = ""
-                if "fail your ads" in text_lower or "fail ads" in text_lower:
-                    suspicious_note = (
-                        " NOTE: 'fail your ads' is an acoustic transcription error for 'scale your ads' "
-                        "in this marketing dubbing tool video. Translate the intended meaning ('scale your ads')."
+                item: dict[str, Any] = {
+                    "id": index,
+                    "speaker_id": selection.assignments[index].speaker_id,
+                    "slot_duration": slot,
+                    "target_words": budget["target_words"],
+                    "max_words": budget["max_words"],
+                    "guidance": get_timing_guidance(slot),
+                    "text": segment.text,
+                }
+                if "fail your ads" in segment.text.lower() or "fail ads" in segment.text.lower():
+                    item["translation_hint"] = (
+                        "The transcription is incorrect here: the intended phrase is 'scale your ads'. "
+                        "Translate that intended meaning."
                     )
+                translation_inputs.append(item)
 
-                prompt = (
-                    f"Translate only the current dialogue into natural conversational Telugu.\n"
-                    f"Surrounding context: {context}\n"
-                    f"Current dialogue: {segment.text}{suspicious_note}\n"
-                    f"Available speech window: {slot:.1f} seconds. {guidance}\n"
-                    f"Target budget: ~{budget['target_words']} Telugu words (maximum {budget['max_words']} words). "
-                    "Use complete, natural spoken Telugu with complete grammar, natural verbs and proper sentence endings. "
-                    "Preserve product names like 'Gekko Dub' or 'Gekko dub'. Do not output telegraphic or broken fragments. "
-                    "Output ONLY the complete Telugu translation."
-                )
-                text = asyncio.run(translator.translate(prompt, "Telugu"))
+            batch_translations = asyncio.run(translator.translate_batch(translation_inputs, "Telugu"))
+            translation_by_id = {
+                int(item["id"]): item["translated_text"]
+                for item in batch_translations
+            }
+
+            translated: list[dict[str, Any]] = []
+            for index, segment in enumerate(transcription.segments):
+                slot = translation_inputs[index]["slot_duration"]
                 translated.append({
                     "id": index,
                     "start": segment.start,
                     "end": segment.end,
                     "slot_duration": slot,
                     "original_text": segment.text,
-                    "translated_text": text,
+                    "translated_text": translation_by_id[index],
                     "speaker_id": selection.assignments[index].speaker_id,
                     "overlapping_speakers": selection.assignments[index].overlapping_speakers,
                     "translation_retries": 0,
@@ -485,7 +495,8 @@ class DubbingJobService:
 
                 generated.append((canonical_output, float(segment["start"])))
 
-            self.tts_service.release_worker()
+            if not self.settings.indicf5_keep_worker_warm:
+                self.tts_service.release_worker()
             stage_timings["tts_synthesis_seconds_total"] = round(time.perf_counter() - t_tts_total_0, 3)
             stage_timings["indicf5_initialization_seconds"] = round(sum(indicf5_inits), 3)
             stage_timings["indicf5_inference_seconds_total"] = round(sum(indicf5_infers), 3)
@@ -543,6 +554,12 @@ class DubbingJobService:
                     )
                     stage_timings["visual_lipsync"] = lipsync_metrics
                     stage_timings["visual_lipsync_total_seconds"] = round(time.perf_counter() - t0_lip, 3)
+                    skipped_frames = int(lipsync_metrics.get("ambiguous_multi_face_frames_skipped", 0))
+                    if skipped_frames:
+                        job.warnings.append(
+                            f"Lip sync was skipped on {skipped_frames} sampled frames where multiple faces "
+                            "were visible and no speaker-to-face match was established."
+                        )
                     output_path = lipsync_output_path
                     if lipsync_audio_wav.is_file():
                         lipsync_audio_wav.unlink()

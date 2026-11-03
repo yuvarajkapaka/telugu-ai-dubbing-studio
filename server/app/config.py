@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     )
     indicf5_local_files_only: bool = True
     indicf5_worker_timeout_seconds: float = 900.0
+    indicf5_keep_worker_warm: bool = True
+    wav2lip_model_path: Path | None = None
     indicf5_max_upload_bytes: int = 25 * 1024 * 1024
     indicf5_output_dir: Path = Path(__file__).resolve().parents[1] / "generated_audio"
     job_output_dir: Path = Path(__file__).resolve().parents[1] / "jobs"

@@ -66,6 +66,8 @@ class LLMTranslationService:
             }
             if s.get("guidance"):
                 item["timing_guidance"] = s["guidance"]
+            if s.get("translation_hint"):
+                item["translation_hint"] = s["translation_hint"]
             items_for_prompt.append(item)
 
         batch_prompt = (
@@ -75,7 +77,8 @@ class LLMTranslationService:
             "1. Preserve conversational meaning, context across consecutive segments, and product/brand names (e.g. 'Gekko Dub', 'lip sync').\n"
             "2. Keep spoken Telugu natural and concise. Avoid explanations, repetitions, or optional commentary.\n"
             "3. Obey the target_words and max_words budget for each segment so speech duration matches the original timing.\n"
-            "4. Return ONLY a valid JSON array of objects. Each object must have:\n"
+            "4. If a segment includes a translation_hint, apply that correction to its meaning.\n"
+            "5. Return ONLY a valid JSON array of objects. Each object must have:\n"
             '   - "id": integer matching the input segment id\n'
             '   - "translated_text": string with the Telugu translation\n\n'
             f"Input dialogue segments:\n{json.dumps(items_for_prompt, ensure_ascii=False, indent=2)}\n\n"
@@ -85,8 +88,10 @@ class LLMTranslationService:
         try:
             raw_response = await self.translate(batch_prompt, target_language)
             parsed_translations = self._parse_batch_json(raw_response)
-        except Exception as exc:
-            logger.warning("Batch translation failed or returned invalid JSON (%s); falling back to individual segments", exc)
+        except LLMIntegrationError:
+            raise
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            logger.warning("Batch translation returned invalid structured output (%s); falling back to individual segments", exc)
             parsed_translations = {}
 
         # Validate that every input segment has a valid translation

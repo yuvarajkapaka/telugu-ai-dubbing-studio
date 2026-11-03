@@ -152,9 +152,19 @@ curl.exe http://localhost:8000/api/dubbing/jobs/<job_id>/download --output dubbe
 Jobs run in a local in-memory queue with one worker so the single GPU is not
 overloaded. Job metadata is lost when the backend process stops. Uploaded
 videos and generated files remain under `server/jobs/` and are not overwritten.
+
+The IndicF5 and speaker-diarization workers stay warm between jobs by default
+to avoid reloading their models. Set `INDICF5_KEEP_WORKER_WARM=false` in
+`server/.env` to release IndicF5 GPU memory after each job. If the configured background-audio level is
+zero, Demucs separation is skipped; transcription and voice-reference
+selection then use the full source mix, while the original mix remains muted
+in the output.
 The primary workflow never asks for a separate reference recording or
 transcript. It extracts the source audio, transcribes it, and uses an exact
-source-language transcript segment as each IndicF5 reference transcript.
+source-language transcript segment as each IndicF5 reference transcript. The
+Wav2Lip checkpoint defaults to `server/models/wav2lip/wav2lip_gan.pth`. To
+compare another compatible checkpoint without replacing that file, set the
+absolute `WAV2LIP_MODEL_PATH` in `server/.env`.
 Speaker diarization runs in the separate `server\.venv-diarization`
 environment using `pyannote/speaker-diarization-community-1`. It requires a
 Hugging Face read token in `HF_TOKEN` and acceptance of the model conditions.
