@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
@@ -45,9 +46,18 @@ def normalize_audio(audio: object) -> np.ndarray:
     return np.clip(values, -1.0, 1.0)
 
 
+def _set_nfe_step(model: object, nfe_step: int) -> None:
+    """IndicF5's forward() never passes nfe_step, so wrap the infer_process it calls."""
+    from f5_tts.infer import utils_infer
+
+    module = sys.modules[type(model).__module__]
+    module.infer_process = functools.partial(utils_infer.infer_process, nfe_step=nfe_step)
+
+
 def main() -> None:
     model = None
     model_args: tuple[str, str | None, str, bool] | None = None
+    patched_steps: int | None = None
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     for line in sys.stdin:
@@ -76,7 +86,17 @@ def main() -> None:
                         loaded_model.to("cuda")
                     model = loaded_model
                 model_args = requested_args
+                patched_steps = None
                 init_time_s = round(time.perf_counter() - t_init, 3)
+
+            nfe_step = int(request.get("nfe_step") or 32)
+            if nfe_step != patched_steps:
+                _set_nfe_step(model, nfe_step)
+                patched_steps = nfe_step
+
+            if request.get("warmup"):
+                print(json.dumps({"ok": True, "init_time_s": init_time_s, "device": device}), flush=True)
+                continue
 
             # Allow calibrated speed up to 3.0 to fit dialogue without clipping
             raw_speed = float(request.get("speed", 1.0))

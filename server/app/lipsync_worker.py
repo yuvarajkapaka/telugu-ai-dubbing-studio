@@ -213,6 +213,8 @@ class VisualLipSyncWorker:
         full_audio_path: Path | None = None,
         batch_size: int = 32,
         smooth_window: int = 5,
+        restore_model_path: str | None = None,
+        restore_strength: float = 0.85,
     ) -> dict[str, Any]:
         source_video_path = Path(source_video_path).resolve()
         audio_path = Path(audio_path).resolve()
@@ -277,9 +279,12 @@ class VisualLipSyncWorker:
         segment_windows = []
         for segment in segments:
             start = float(segment.get("start", segment.get("original_speech_start", 0.0)))
-            end = start + float(
-                segment.get("final_output_duration_seconds", segment.get("original_duration_seconds", 0.0))
-            )
+            dubbed = float(segment.get("final_output_duration_seconds", 0.0))
+            original = float(segment.get("original_duration_seconds", 0.0))
+            # Cover the whole original speaking window too: when the Telugu line ends
+            # early, Wav2Lip closes the mouth instead of leaving the original speaker's
+            # lips moving with no sound.
+            end = start + max(dubbed, original)
             segment_windows.append((start, end, segment))
         segment_cursor = 0
         ambiguous_multi_face_frames_skipped = 0
@@ -323,11 +328,18 @@ class VisualLipSyncWorker:
                     fx, fy, fw, fh = box
                     cx = fx + fw // 2
                     cy = fy + fh // 2
-                    size = int(max(fw, fh) * 1.35)
-                    x1 = max(0, cx - size // 2)
-                    y1 = max(0, cy - size // 2)
-                    x2 = min(w, x1 + size)
-                    y2 = min(h, y1 + size)
+                    # Wav2Lip was trained on tight face boxes (S3FD) padded only at the
+                    # bottom to keep the chin. A loose square crop shrinks the mouth inside
+                    # the 96x96 input and produces blurred, misplaced lips.
+                    pad_bottom = max(4, int(round(fh * 0.10)))
+                    x1 = max(0, fx)
+                    y1 = max(0, fy)
+                    x2 = min(w, fx + fw)
+                    y2 = min(h, fy + fh + pad_bottom)
+                    if x2 - x1 < 8 or y2 - y1 < 8:
+                        sampled_detections[i] = None
+                        continue
+                    size = max(fw, fh)
                     lm = chosen[4:14].reshape((5, 2))
                     sampled_detections[i] = ((x1, y1, x2, y2), lm)
 
@@ -467,8 +479,9 @@ class VisualLipSyncWorker:
                 ft = np.transpose(ft, (2, 0, 1))
                 batch_face_tensors.append(ft)
 
-                center_mel = int(round(idx * MEL_FRAMES_PER_SEC / fps))
-                m_start = center_mel - 8
+                # Wav2Lip pairs frame t with the 16 mel steps (0.2 s) starting at t.
+                # Centering the window made mouths react ~100 ms before the audio.
+                m_start = int(idx * MEL_FRAMES_PER_SEC / fps)
                 m_end = m_start + SYNC_MEL_STEP_SIZE
                 if m_start < 0:
                     m_chunk = mel[:, :SYNC_MEL_STEP_SIZE]
@@ -505,6 +518,15 @@ class VisualLipSyncWorker:
 
         # Step 5: Anatomical lip blending & Reinhard CIELAB color alignment
         t0_blend = time.perf_counter()
+        restorer = None
+        restored_frames = 0
+        if restore_model_path and generated_mouths:
+            try:
+                from face_restore import MouthRestorer
+
+                restorer = MouthRestorer(restore_model_path, strength=restore_strength)
+            except Exception as exc:
+                logger.warning("Mouth restoration unavailable (%s); using plain Wav2Lip.", exc)
         output_frames: list[np.ndarray] = []
         prev_color_stats: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
 
@@ -548,6 +570,12 @@ class VisualLipSyncWorker:
             blended = (color_matched * anat_mask + orig_crop * (1.0 - anat_mask)).astype(np.uint8)
             out_f = frame.copy()
             out_f[y1:y2, x1:x2] = blended
+            if restorer is not None and lm is not None:
+                try:
+                    out_f = restorer.restore(out_f, lm)
+                    restored_frames += 1
+                except Exception as exc:  # never lose the frame over restoration
+                    logger.warning("Mouth restoration failed on frame %d: %s", idx, exc)
             output_frames.append(out_f)
 
         blend_time = time.perf_counter() - t0_blend
@@ -646,6 +674,7 @@ class VisualLipSyncWorker:
             "total_time_s": round(total_time, 3),
             "processed_frames": len(all_frames),
             "lip_synced_frames": len(infer_indices),
+            "restored_frames": restored_frames,
             "ambiguous_multi_face_frames_skipped": ambiguous_multi_face_frames_skipped,
             "peak_vram_mb": round(peak_vram_mb, 1),
             "device": str(self.device),
@@ -683,6 +712,8 @@ def main() -> None:
             full_audio_path=full_audio_path,
             batch_size=batch_size,
             smooth_window=smooth_window,
+            restore_model_path=payload.get("restore_model_path"),
+            restore_strength=float(payload.get("restore_strength", 0.85)),
         )
         print(json.dumps(metrics, ensure_ascii=False), flush=True)
     except Exception as exc:

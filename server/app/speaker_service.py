@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-import struct
 import subprocess
 import tempfile
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
+
+import numpy as np
 
 from .config import Settings
 from .media_service import MediaProcessingError, extract_segment
@@ -71,16 +73,44 @@ class SpeakerDiarizationService:
         self.settings = settings
         self._worker: subprocess.Popen[str] | None = None
         self._stderr_file = None
+        self._lock = Lock()
+        self.device: str | None = None
 
     def assign(
         self,
         audio_path: Path,
         segments: list[TranscriptionSegmentResult],
+        turns: list[SpeakerTurn] | None = None,
     ) -> tuple[list[SegmentSpeakerAssignment], list[SpeakerTurn]]:
+        """Map transcription segments to diarized speakers.
+
+        Pass ``turns`` when diarization was already run (e.g. concurrently with
+        transcription). Unmapped or ambiguous segments are returned as-is; the
+        reference selector resolves them.
+        """
+        if turns is None:
+            turns = self.diarize(audio_path)
+        if not turns:
+            raise SpeakerReferenceError("Speaker diarization found no identifiable speakers.")
+        return _assign_segments(segments, turns), turns
+
+    def diarize(self, audio_path: Path) -> list[SpeakerTurn]:
+        token = self._require_ready()
+        return self._run_worker(audio_path, token=token)
+
+    def warm_up(self) -> None:
+        """Start the worker and load the pyannote pipeline ahead of the first job."""
+        token = self._require_ready()
+        with self._lock:
+            response = self._request({"ping": True}, token)
+        self.device = response.get("device")
+        logger.info("Diarization worker ready on %s.", self.device)
+
+    def _require_ready(self) -> str:
         if not self.settings.diarization_python_executable.is_file():
             raise SpeakerReferenceError(
                 "Speaker diarization is unavailable. Create the dedicated diarization "
-                "environment with server\\requirements-diarization.txt."
+                "environment with server/requirements-diarization.txt."
             )
         token = (
             getattr(self.settings, "hf_token", None)
@@ -101,28 +131,32 @@ class SpeakerDiarizationService:
                 "Speaker diarization requires a Hugging Face read token in HF_TOKEN "
                 "after accepting the community-1 model conditions."
             )
-
-        turns = self._run_worker(audio_path, token=token)
-        if not turns:
-            raise SpeakerReferenceError("Speaker diarization found no identifiable speakers.")
-        assignments = _assign_segments(segments, turns)
-        if any(assignment.speaker_id is None for assignment in assignments):
-            raise SpeakerReferenceError(
-                "Some transcription segments could not be mapped to a diarized speaker. "
-                "The job was stopped rather than guessing speaker identity."
-            )
-        return assignments, turns
+        return token
 
     def _run_worker(self, audio_path: Path, token: str | None = None) -> list[SpeakerTurn]:
+        with self._lock:
+            response = self._request({"audio_path": str(audio_path)}, token)
+        return [
+            SpeakerTurn(
+                start=float(item["start"]),
+                end=float(item["end"]),
+                speaker_id=str(item["speaker_id"]),
+                overlaps=tuple(str(value) for value in item.get("overlaps", [])),
+            )
+            for item in response["turns"]
+        ]
+
+    def _request(self, payload: dict, token: str | None) -> dict:
         stderr_path = self.settings.job_output_dir / "diarization-worker.log"
         stderr_path.parent.mkdir(parents=True, exist_ok=True)
         if self._worker is None or self._worker.poll() is not None:
-            if self._worker is not None and self._worker.poll() is not None:
-                self._worker = None
+            if self._stderr_file is not None:
+                self._stderr_file.close()
             self._stderr_file = stderr_path.open("a", encoding="utf-8")
             env = dict(os.environ)
             if token:
                 env["HF_TOKEN"] = token
+            env["DIARIZATION_MODEL_ID"] = self.settings.diarization_model_id
             self._worker = subprocess.Popen(
                 [
                     str(self.settings.diarization_python_executable),
@@ -138,10 +172,14 @@ class SpeakerDiarizationService:
             )
         assert self._worker.stdin is not None
         assert self._worker.stdout is not None
-        self._worker.stdin.write(json.dumps({"audio_path": str(audio_path)}) + "\n")
-        self._worker.stdin.flush()
-        line = self._worker.stdout.readline()
+        try:
+            self._worker.stdin.write(json.dumps(payload) + "\n")
+            self._worker.stdin.flush()
+            line = self._worker.stdout.readline()
+        except OSError:
+            line = ""
         if not line:
+            self._worker = None
             detail = _read_worker_diagnostic(stderr_path)
             logger.error("Diarization worker stopped: %s", detail)
             raise SpeakerReferenceError(
@@ -156,15 +194,7 @@ class SpeakerDiarizationService:
             detail = str(response.get("error", "Speaker diarization failed."))
             logger.error("Diarization worker reported failure: %s", detail)
             raise SpeakerReferenceError(detail)
-        return [
-            SpeakerTurn(
-                start=float(item["start"]),
-                end=float(item["end"]),
-                speaker_id=str(item["speaker_id"]),
-                overlaps=tuple(str(value) for value in item.get("overlaps", [])),
-            )
-            for item in response["turns"]
-        ]
+        return response
 
 
 def _read_worker_diagnostic(path: Path) -> str:
@@ -215,6 +245,7 @@ def _assign_segments(
 
 class AutomaticReferenceSelector:
     def __init__(self, settings: Settings) -> None:
+        self.settings = settings
         self.diarization = SpeakerDiarizationService(settings)
 
     def select(
@@ -222,58 +253,81 @@ class AutomaticReferenceSelector:
         audio_path: Path,
         segments: list[TranscriptionSegmentResult],
         output_directory: Path,
+        turns: list[SpeakerTurn] | None = None,
     ) -> ReferenceSelection:
-        assignments, turns = self.diarization.assign(audio_path, segments)
-        if any(assignment.ambiguous for assignment in assignments):
-            raise SpeakerReferenceError(
-                "At least one dialogue segment overlaps multiple speakers ambiguously. "
-                "The segment must be reviewed instead of assigning the wrong voice."
-            )
+        if turns is None:
+            assignments, turns = self.diarization.assign(audio_path, segments)
+        else:
+            assignments, turns = self.diarization.assign(audio_path, segments, turns)
+        warnings: list[str] = []
+        assignments = _resolve_assignments(segments, assignments, turns, warnings)
 
-        speaker_ids = sorted({turn.speaker_id for turn in turns})
         grouped: dict[str, list[tuple[TranscriptionSegmentResult, int]]] = {
-            speaker_id: [] for speaker_id in speaker_ids
+            speaker_id: [] for speaker_id in {turn.speaker_id for turn in turns}
         }
         for index, (segment, assignment) in enumerate(zip(segments, assignments)):
             assert assignment.speaker_id is not None
-            grouped[assignment.speaker_id].append((segment, index))
+            grouped.setdefault(assignment.speaker_id, []).append((segment, index))
+        speaker_ids = sorted(grouped)
 
         references: dict[str, SpeakerReference] = {}
         registry: list[SpeakerRegistryEntry] = []
-        warnings: list[str] = []
         reference_directory = output_directory / "references"
         reference_directory.mkdir(parents=True, exist_ok=True)
         for speaker_id in speaker_ids:
-            candidates = sorted(
-                grouped[speaker_id],
-                key=lambda item: item[0].end - item[0].start,
-                reverse=True,
-            )
+            windows = [
+                window
+                for window in (self._reference_window(segment) for segment, _ in grouped[speaker_id])
+                if window is not None
+            ]
+            # Prefer the longest window up to reference_max_seconds: enough voice
+            # for similarity without inflating every IndicF5 call.
+            windows.sort(key=lambda window: window[1] - window[0], reverse=True)
             selected = next(
-                (candidate for candidate in candidates if self._is_clean_candidate(audio_path, candidate[0])),
+                (w for w in windows if self._is_clean_candidate(audio_path, w[0], w[1], w[2])),
                 None,
             )
+            relaxed = False
+            if selected is None:
+                # Second pass with a lower energy bar before giving up on a speaker.
+                selected = next(
+                    (
+                        w
+                        for w in windows
+                        if self._is_clean_candidate(audio_path, w[0], w[1], w[2], min_active_ratio=0.03)
+                    ),
+                    None,
+                )
+                relaxed = selected is not None
             reference: SpeakerReference | None = None
             quality = "insufficient"
             if selected:
-                segment, _ = selected
+                ref_start, ref_end, ref_text = selected
                 safe_id = "".join(
                     char if char.isalnum() or char in "-_" else "_" for char in speaker_id
                 )
                 reference_path = reference_directory / f"{safe_id}.wav"
-                extract_segment(audio_path, reference_path, segment.start, segment.end)
-                quality = "usable; short references may reduce voice similarity"
+                extract_segment(audio_path, reference_path, ref_start, ref_end)
+                quality = (
+                    "low energy; voice similarity may be reduced"
+                    if relaxed
+                    else "usable; short references may reduce voice similarity"
+                )
                 reference = SpeakerReference(
                     speaker_id,
                     reference_path,
-                    segment.text,
-                    segment.start,
-                    segment.end,
+                    ref_text,
+                    ref_start,
+                    ref_end,
                     quality,
                 )
                 references[speaker_id] = reference
-                if segment.end - segment.start < 1.5:
+                if ref_end - ref_start < 1.5:
                     warnings.append(f"{speaker_id} appears briefly; voice similarity may be unreliable.")
+                if relaxed:
+                    warnings.append(
+                        f"{speaker_id} only had a quiet reference sample; voice similarity may be reduced."
+                    )
             else:
                 warnings.append(
                     f"{speaker_id} has no sufficiently clean reference sample; "
@@ -310,20 +364,96 @@ class AutomaticReferenceSelector:
         )
         return ReferenceSelection(assignments, references, registry, warnings, True)
 
-    @staticmethod
-    def _is_clean_candidate(audio_path: Path, segment: TranscriptionSegmentResult) -> bool:
+    def _reference_window(
+        self, segment: TranscriptionSegmentResult
+    ) -> tuple[float, float, str] | None:
+        """Return (start, end, exact transcript) for a usable reference span.
+
+        Segments longer than reference_max_seconds are cut at a word boundary,
+        and the transcript is rebuilt from those words so it still matches the audio.
+        """
+        min_s = self.settings.reference_min_seconds
+        max_s = self.settings.reference_max_seconds
         duration = segment.end - segment.start
-        if duration < 0.8 or duration > 8.0 or not segment.text.strip():
+        text = segment.text.strip()
+        if duration < min_s or not text:
+            return None
+        if duration <= max_s:
+            return segment.start, segment.end, text
+        kept: list[dict] = []
+        for word in segment.words:
+            if float(word["end"]) - segment.start > max_s:
+                break
+            kept.append(word)
+        if len(kept) >= 2:
+            end = min(segment.end, float(kept[-1]["end"]) + 0.05)
+            transcript = " ".join(str(w["word"]).strip() for w in kept if str(w["word"]).strip())
+            if end - segment.start >= min_s and transcript:
+                return segment.start, end, transcript
+        # No usable word timings: keep the legacy 8s ceiling rather than lose the speaker.
+        if duration <= 8.0:
+            return segment.start, segment.end, text
+        return None
+
+    @staticmethod
+    def _is_clean_candidate(
+        audio_path: Path,
+        start: float,
+        end: float,
+        text: str,
+        min_active_ratio: float = 0.08,
+    ) -> bool:
+        if end - start <= 0 or not text.strip():
             return False
         try:
             with tempfile.TemporaryDirectory() as directory:
                 candidate = Path(directory) / "candidate.wav"
-                extract_segment(audio_path, candidate, segment.start, segment.end)
+                extract_segment(audio_path, candidate, start, end)
                 with wave.open(str(candidate), "rb") as wav_file:
                     frames = wav_file.readframes(wav_file.getnframes())
-            if not frames:
+            samples = np.frombuffer(frames, dtype="<i2")
+            if samples.size == 0:
                 return False
-            samples = struct.unpack("<" + "h" * (len(frames) // 2), frames)
-            return sum(1 for sample in samples if abs(sample) >= 500) / len(samples) >= 0.08
-        except (OSError, MediaProcessingError, struct.error):
+            return float(np.mean(np.abs(samples.astype(np.int32)) >= 500)) >= min_active_ratio
+        except (OSError, MediaProcessingError, ValueError, wave.Error):
             return False
+
+
+def _resolve_assignments(
+    segments: list[TranscriptionSegmentResult],
+    assignments: list[SegmentSpeakerAssignment],
+    turns: list[SpeakerTurn],
+    warnings: list[str],
+) -> list[SegmentSpeakerAssignment]:
+    """Give every segment a speaker instead of failing the whole job.
+
+    Ambiguous overlaps go to the dominant speaker; segments with no diarized
+    overlap go to the nearest turn. Both are reported as warnings.
+    """
+    resolved: list[SegmentSpeakerAssignment] = []
+    for index, (segment, assignment) in enumerate(zip(segments, assignments)):
+        if assignment.speaker_id is not None:
+            resolved.append(assignment)
+            continue
+        if assignment.overlapping_speakers:
+            speaker = assignment.overlapping_speakers[0]
+            warnings.append(
+                f"Segment {index} overlaps {', '.join(assignment.overlapping_speakers)}; "
+                f"assigned to the dominant speaker {speaker}. Review this line."
+            )
+        else:
+            midpoint = (segment.start + segment.end) / 2
+
+            def distance(turn: SpeakerTurn) -> float:
+                if turn.start <= midpoint <= turn.end:
+                    return 0.0
+                return min(abs(turn.start - midpoint), abs(turn.end - midpoint))
+
+            speaker = min(turns, key=distance).speaker_id
+            warnings.append(
+                f"Segment {index} had no diarized speaker; assigned to the nearest speaker {speaker}."
+            )
+        resolved.append(
+            SegmentSpeakerAssignment(speaker, assignment.overlapping_speakers, assignment.ambiguous)
+        )
+    return resolved

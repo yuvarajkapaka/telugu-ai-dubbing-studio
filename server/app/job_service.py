@@ -16,9 +16,9 @@ from typing import Any
 
 from .config import Settings
 from .demucs_service import DemucsError, separate_audio
-from .indicf5_service import IndicF5TTSService
-from .lipsync_service import VisualLipSyncService, VisualLipSyncError
-from .llm_service import LLMIntegrationError, LLMTranslationService
+from .indicf5_service import MAX_SPEED, IndicF5TTSService
+from .lipsync_service import VisualLipSyncService
+from .llm_service import LLMIntegrationError, LLMTranslationService, needs_script_fix
 from .media_service import (
     MediaProcessingError,
     extract_audio,
@@ -32,7 +32,6 @@ from .sync_service import (
     clamp_to_boundary_pcm,
     compute_effective_slot,
     compute_speech_budget,
-    estimate_telugu_duration,
     get_timing_guidance,
     gated_vocals,
     trim_silence_wav,
@@ -40,6 +39,34 @@ from .sync_service import (
 from .transcription_service import WhisperTranscriptionService
 
 logger = logging.getLogger(__name__)
+
+# Post-synthesis headroom: atempo can speed a clip up by this much.
+ATEMPO_MAX_SPEED = 1.25
+# IndicF5 output is ~12% shorter than F5's size estimate after silence trimming.
+F5_TRIM_FACTOR = 0.88
+# Shorten a translation before synthesis when the speed it would need exceeds
+# what IndicF5 + atempo can deliver. Calibrated against past job timing reports.
+PRESHORTEN_SPEED_THRESHOLD = MAX_SPEED * ATEMPO_MAX_SPEED / F5_TRIM_FACTOR * 0.95  # ~4.05
+
+_PERSISTED_FIELDS = (
+    "job_id",
+    "status",
+    "stage",
+    "progress",
+    "error",
+    "source_language",
+    "target_language",
+    "segments",
+    "warnings",
+    "diarization_used",
+    "speaker_registry",
+    "metrics",
+    "enable_visual_lipsync",
+)
+
+# Files kept after a job finishes when intermediates are cleaned up.
+_KEEP_FILES = {"job.json", "transcript.json", "timing_report.json", "references.json"}
+_KEEP_DIRS = {"references"}
 
 
 @dataclass
@@ -71,6 +98,9 @@ class DubbingJobService:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dubbing-job")
         self.jobs: dict[str, DubbingJob] = {}
         self.lock = threading.Lock()
+        self._load_existing_jobs()
+
+    # ------------------------------------------------------------ lifecycle
 
     def create_job(
         self,
@@ -87,6 +117,7 @@ class DubbingJobService:
         job = DubbingJob(job_id=job_id, directory=directory, enable_visual_lipsync=enable_visual_lipsync)
         with self.lock:
             self.jobs[job_id] = job
+            self._persist(job)
         self.executor.submit(
             self._run,
             job,
@@ -101,10 +132,131 @@ class DubbingJobService:
         with self.lock:
             return self.jobs.get(job_id)
 
+    def warm_up(self) -> None:
+        """Load every GPU model ahead of the first job. Failures are logged, not raised."""
+        from .demucs_service import get_worker
+
+        steps = [
+            ("IndicF5", self.tts_service.warm_up),
+            ("Whisper", self.transcription_service.warm_up),
+            ("Diarization", self.reference_selector.diarization.warm_up),
+        ]
+        if self.settings.demucs_python_executable.is_file():
+            steps.append(("Demucs", get_worker(self.settings).warm_up))
+        for name, step in steps:
+            started = time.perf_counter()
+            try:
+                step()
+                logger.info("%s preloaded in %.1fs.", name, time.perf_counter() - started)
+            except Exception as exc:
+                logger.warning("%s preload failed; it will load on first use: %s", name, exc)
+
+    def cleanup_old_jobs(self) -> int:
+        days = self.settings.job_retention_days
+        if days <= 0 or not self.settings.job_output_dir.is_dir():
+            return 0
+        cutoff = time.time() - days * 86_400
+        removed = 0
+        for directory in self.settings.job_output_dir.iterdir():
+            if not directory.is_dir() or directory.name == "incoming":
+                continue
+            marker = directory / "job.json"
+            reference = marker if marker.is_file() else directory
+            if reference.stat().st_mtime >= cutoff:
+                continue
+            with self.lock:
+                job = self.jobs.get(directory.name)
+                if job is not None and job.status in {"queued", "running"}:
+                    continue
+                self.jobs.pop(directory.name, None)
+            shutil.rmtree(directory, ignore_errors=True)
+            removed += 1
+        if removed:
+            logger.info("Removed %d job folders older than %d days.", removed, days)
+        return removed
+
+    # ---------------------------------------------------------- persistence
+
     def _update(self, job: DubbingJob, **values: Any) -> None:
         with self.lock:
             for key, value in values.items():
                 setattr(job, key, value)
+            self._persist(job)
+
+    def _warn(self, job: DubbingJob, message: str) -> None:
+        with self.lock:
+            job.warnings = [*job.warnings, message]
+            self._persist(job)
+
+    def _persist(self, job: DubbingJob) -> None:
+        """Write job state to disk (caller holds self.lock) so restarts keep history."""
+        data = {name: getattr(job, name) for name in _PERSISTED_FIELDS}
+        data["output_file"] = job.output_path.name if job.output_path else None
+        target = job.directory / "job.json"
+        temporary = job.directory / "job.json.tmp"
+        text = json.dumps(data, ensure_ascii=False, default=str)
+        try:
+            temporary.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Could not persist job %s: %s", job.job_id, exc)
+            return
+        # On Windows, antivirus/indexers briefly lock freshly written files, which
+        # makes the atomic rename fail with "Access is denied"; retry, then fall back.
+        for delay in (0.0, 0.05, 0.2):
+            if delay:
+                time.sleep(delay)
+            try:
+                os.replace(temporary, target)
+                return
+            except PermissionError:
+                continue
+            except OSError as exc:
+                logger.warning("Could not persist job %s: %s", job.job_id, exc)
+                return
+        try:
+            target.write_text(text, encoding="utf-8")
+            temporary.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Could not persist job %s: %s", job.job_id, exc)
+
+    def _load_existing_jobs(self) -> None:
+        root = self.settings.job_output_dir
+        if not root.is_dir():
+            return
+        for marker in root.glob("*/job.json"):
+            try:
+                data = json.loads(marker.read_text(encoding="utf-8"))
+                job = DubbingJob(job_id=data["job_id"], directory=marker.parent)
+                for name in _PERSISTED_FIELDS:
+                    if name in data:
+                        setattr(job, name, data[name])
+                if data.get("output_file"):
+                    output = marker.parent / data["output_file"]
+                    job.output_path = output if output.is_file() else None
+                if job.status in {"queued", "running"}:
+                    job.status = "failed"
+                    job.stage = "Failed"
+                    job.error = "The server restarted while this job was running. Please submit it again."
+                    self._persist(job)
+                self.jobs[job.job_id] = job
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("Skipping unreadable job record %s: %s", marker, exc)
+
+    def _cleanup_intermediates(self, job: DubbingJob, keep: set[Path]) -> None:
+        if self.settings.job_keep_intermediates:
+            return
+        keep_names = _KEEP_FILES | {path.name for path in keep}
+        for entry in job.directory.iterdir():
+            try:
+                if entry.is_dir():
+                    if entry.name not in _KEEP_DIRS:
+                        shutil.rmtree(entry, ignore_errors=True)
+                elif entry.name not in keep_names:
+                    entry.unlink()
+            except OSError as exc:
+                logger.debug("Could not remove %s: %s", entry, exc)
+
+    # -------------------------------------------------------------- pipeline
 
     def _run(
         self,
@@ -145,23 +297,40 @@ class DubbingJobService:
                     stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
                 except DemucsError as exc:
                     stage_timings["demucs_separation_seconds"] = round(time.perf_counter() - t0, 3)
-                    job.warnings.append(
+                    self._warn(
+                        job,
                         f"Demucs source separation failed or unavailable ({exc}). "
-                        "Original audio was muted rather than leaking original dialogue."
+                        "Original audio was muted rather than leaking original dialogue.",
                     )
             else:
                 self._update(job, stage="Skipping accompaniment separation", progress=15)
                 stage_timings["demucs_separation_seconds"] = 0.0
-                job.warnings.append(
+                self._warn(
+                    job,
                     "Accompaniment separation was skipped because its output level is zero; "
-                    "transcription and voice-reference selection use the full source mix."
+                    "transcription and voice-reference selection use the full source mix.",
                 )
 
-            # Stage 3: Transcription
-            self._update(job, stage="Detecting language and transcribing", progress=20)
+            # Stage 3 + 4: Transcription and diarization only need the audio, so run them together.
+            self._update(job, stage="Transcribing and detecting speakers", progress=20)
             t0 = time.perf_counter()
-            transcription = self.transcription_service.transcribe(analysis_audio)
-            stage_timings["transcription_seconds"] = round(time.perf_counter() - t0, 3)
+            diarization_timing: dict[str, float] = {}
+
+            def timed_diarize() -> list:
+                started = time.perf_counter()
+                try:
+                    return self.reference_selector.diarization.diarize(analysis_audio)
+                finally:
+                    diarization_timing["seconds"] = round(time.perf_counter() - started, 3)
+
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="diarization") as pool:
+                diarization_future = pool.submit(timed_diarize)
+                t_tr = time.perf_counter()
+                transcription = self.transcription_service.transcribe(analysis_audio)
+                stage_timings["transcription_seconds"] = round(time.perf_counter() - t_tr, 3)
+                turns = diarization_future.result()
+            stage_timings["diarization_seconds"] = diarization_timing.get("seconds", 0.0)
+            stage_timings["transcription_and_diarization_wall_seconds"] = round(time.perf_counter() - t0, 3)
 
             if not transcription.segments:
                 raise MediaProcessingError("No dialogue was detected in the uploaded video.")
@@ -171,15 +340,16 @@ class DubbingJobService:
                 detected_language = transcription.language
             self._update(job, source_language=detected_language)
 
-            # Stage 4 & 5: Speaker diarization and reference audio extraction
-            self._update(job, stage="Detecting speakers and selecting references", progress=28)
+            # Stage 5: Reference audio extraction
+            self._update(job, stage="Selecting speaker voice references", progress=28)
             t0 = time.perf_counter()
             selection = self.reference_selector.select(
                 analysis_audio,
                 transcription.segments,
                 job.directory,
+                turns=turns,
             )
-            stage_timings["diarization_and_reference_extraction_seconds"] = round(time.perf_counter() - t0, 3)
+            stage_timings["reference_extraction_seconds"] = round(time.perf_counter() - t0, 3)
 
             self._update(
                 job,
@@ -200,6 +370,20 @@ class DubbingJobService:
                     for entry in selection.registry
                 ],
             )
+
+            missing_speakers = sorted(
+                {
+                    assignment.speaker_id
+                    for assignment in selection.assignments
+                    if assignment.speaker_id and assignment.speaker_id not in selection.references
+                }
+            )
+            if missing_speakers:
+                raise SpeakerReferenceError(
+                    "No clean source-video reference audio was found for "
+                    + ", ".join(missing_speakers)
+                    + ". The job was stopped rather than assigning another speaker's voice."
+                )
 
             # Gated vocals accompaniment mixing
             t0 = time.perf_counter()
@@ -227,27 +411,14 @@ class DubbingJobService:
                     logger.warning("Gated vocals merge failed: %s; using accompaniment directly", exc)
                     clean_accompaniment_path = accompaniment_path
             elif accompaniment_path is None and original_audio_level > 0:
-                job.warnings.append(
+                self._warn(
+                    job,
                     "Original audio was muted because source dialogue/background separation "
-                    "is unavailable; the background-audio level setting was not applied."
+                    "is unavailable; the background-audio level setting was not applied.",
                 )
             stage_timings["accompaniment_mix_seconds"] = round(time.perf_counter() - t0, 3)
 
-            missing_speakers = sorted(
-                {
-                    assignment.speaker_id
-                    for assignment in selection.assignments
-                    if assignment.speaker_id and assignment.speaker_id not in selection.references
-                }
-            )
-            if missing_speakers:
-                raise SpeakerReferenceError(
-                    "No clean source-video reference audio was found for "
-                    + ", ".join(missing_speakers)
-                    + ". The job was stopped rather than assigning another speaker's voice."
-                )
-
-            # Stage 6: Translation into Telugu (Batch context-aware request)
+            # Stage 6: Translation into Telugu (one context-aware batch request)
             self._update(job, stage="Translating dialogue into Telugu", progress=35)
             t0 = time.perf_counter()
             translator = LLMTranslationService(self.settings)
@@ -269,7 +440,7 @@ class DubbingJobService:
                     total_duration_s=total_duration_s,
                 )
                 budget = compute_speech_budget(slot)
-                item: dict[str, Any] = {
+                translation_inputs.append({
                     "id": index,
                     "speaker_id": selection.assignments[index].speaker_id,
                     "slot_duration": slot,
@@ -277,15 +448,10 @@ class DubbingJobService:
                     "max_words": budget["max_words"],
                     "guidance": get_timing_guidance(slot),
                     "text": segment.text,
-                }
-                if "fail your ads" in segment.text.lower() or "fail ads" in segment.text.lower():
-                    item["translation_hint"] = (
-                        "The transcription is incorrect here: the intended phrase is 'scale your ads'. "
-                        "Translate that intended meaning."
-                    )
-                translation_inputs.append(item)
+                })
 
-            batch_translations = asyncio.run(translator.translate_batch(translation_inputs, "Telugu"))
+            # Translate, then proofread (consistent name spellings, no spelling slips).
+            batch_translations = asyncio.run(translator.translate_dialogue(translation_inputs, "Telugu"))
             translation_by_id = {
                 int(item["id"]): item["translated_text"]
                 for item in batch_translations
@@ -306,31 +472,23 @@ class DubbingJobService:
                     "translation_retries": 0,
                     "timing_attempts": [],
                 })
-                if "fail your ads" in segment.text.lower():
-                    translated[-1]["source_text_review_required"] = True
-                    job.warnings.append(
-                        f"Segment {index}: Investigated suspicious transcription 'fail your ads' and resolved to intended meaning 'scale your ads'."
-                    )
-
             stage_timings["translation_seconds"] = round(time.perf_counter() - t0, 3)
 
+            # Stage 6b: Shorten lines that IndicF5 + atempo provably cannot fit, before
+            # spending a TTS pass on them.
+            t0 = time.perf_counter()
+            pre_shortened = self._preshorten(job, translator, translated, selection.references)
+            stage_timings["preshorten_seconds"] = round(time.perf_counter() - t0, 3)
+            stage_timings["preshortened_segments"] = pre_shortened
+            # The Telugu voice can only read Telugu script: transliterate leftovers.
+            stage_timings["script_fixed_segments"] = self._ensure_telugu_script(job, translator, translated)
+
             self._update(job, segments=translated, progress=50)
-            (job.directory / "transcript.json").write_text(
-                json.dumps(
-                    {
-                        "source_language": detected_language,
-                        "segments": translated,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            self._write_transcript(job, detected_language, translated)
 
             # Stage 7 & 8: Speech synthesis and duration calibration
             t_tts_total_0 = time.perf_counter()
             generated: list[tuple[Path, float]] = []
-            timing_conflicts: list[str] = []
             max_translation_retries = 1
             indicf5_inits: list[float] = []
             indicf5_infers: list[float] = []
@@ -344,6 +502,7 @@ class DubbingJobService:
                 )
                 reference = selection.references[segment["speaker_id"]]
                 slot = segment["slot_duration"]
+                # (path, fitted duration, time-stretched, text that produced it)
                 best: tuple[Path, float, bool, str] | None = None
                 attempts: list[dict[str, Any]] = []
 
@@ -370,9 +529,9 @@ class DubbingJobService:
                     trimmed_dur = probe_duration(trimmed_output)
 
                     timed_output = job.directory / f"timed-segment-{segment['id']:04d}-attempt-{attempt}.wav"
-                    plan = calculate_sync_plan(trimmed_dur, slot, max_speedup=1.25)
+                    plan = calculate_sync_plan(trimmed_dur, slot, max_speedup=ATEMPO_MAX_SPEED)
                     if plan["atempo"] > 1.0:
-                        fit_audio_to_window(trimmed_output, timed_output, slot, max_speed=1.25)
+                        fit_audio_to_window(trimmed_output, timed_output, slot, max_speed=ATEMPO_MAX_SPEED)
                         fitted_dur = probe_duration(timed_output)
                         stretched = True
                     else:
@@ -380,27 +539,20 @@ class DubbingJobService:
                         fitted_dur = trimmed_dur
                         stretched = False
 
+                    attempt_record: dict[str, Any] = {
+                        "attempt": attempt,
+                        "translated_text": segment["translated_text"],
+                        "raw_duration": round(trimmed_dur, 3),
+                        "output_duration": round(fitted_dur, 3),
+                        "time_stretched": stretched,
+                        "indicf5_init_seconds": init_s,
+                        "indicf5_infer_seconds": infer_s,
+                        "speed_applied": float(last_meta.get("speed_applied", 1.0)),
+                    }
                     if fitted_dur >= 0.2:
-                        candidate = (
-                            timed_output,
-                            fitted_dur,
-                            stretched,
-                            segment["translated_text"],
-                        )
-                        attempts.append({
-                            "attempt": attempt,
-                            "translated_text": segment["translated_text"],
-                            "raw_duration": round(trimmed_dur, 3),
-                            "output_duration": round(fitted_dur, 3),
-                            "time_stretched": stretched,
-                            "indicf5_init_seconds": init_s,
-                            "indicf5_infer_seconds": infer_s,
-                            "speed_applied": float(last_meta.get("speed_applied", 1.0)),
-                        })
-
+                        attempts.append(attempt_record)
                         if best is None or fitted_dur < best[1]:
-                            best = candidate
-
+                            best = (timed_output, fitted_dur, stretched, segment["translated_text"])
                         if fitted_dur <= slot * 1.02:
                             break
                     else:
@@ -408,44 +560,47 @@ class DubbingJobService:
                             "Segment %s attempt %s audio too short or empty (%.3fs); retaining prior candidate",
                             segment["id"], attempt, fitted_dur,
                         )
-                        attempts.append({
-                            "attempt": attempt,
-                            "translated_text": segment["translated_text"],
-                            "raw_duration": round(trimmed_dur, 3),
-                            "output_duration": round(fitted_dur, 3),
-                            "time_stretched": stretched,
-                            "error": "Audio generated was below minimum threshold",
-                        })
+                        attempt_record["error"] = "Audio generated was below minimum threshold"
+                        attempts.append(attempt_record)
 
                     if attempt == max_translation_retries:
                         break
 
                     budget = compute_speech_budget(slot)
-                    retry_prompt = (
-                        "Rewrite only the following Telugu dialogue much more concisely. "
-                        "Preserve the essential meaning, brand names, and speaker intent; "
-                        "remove optional detail, repetition, and nonessential adjectives. "
-                        f"It must fit naturally within {slot:.1f} seconds. "
-                        f"It must fit naturally within {slot:.1f} seconds (~{budget['target_words']} words). Preserve complete grammar and verbs. "
-                        "Do not explain your answer. Output ONLY the concise Telugu dialogue.\n"
-                        f"Source dialogue: {segment['original_text']}\n"
-                        f"Previous Telugu: {segment['translated_text']}"
-                    )
                     try:
-                        segment["translated_text"] = asyncio.run(
-                            translator.translate(retry_prompt, "Telugu")
+                        shortened = asyncio.run(
+                            translator.shorten_batch(
+                                [
+                                    {
+                                        "id": segment["id"],
+                                        "original_text": segment["original_text"],
+                                        "translated_text": segment["translated_text"],
+                                        "slot_seconds": slot,
+                                        "max_words": budget["target_words"],
+                                    }
+                                ],
+                                "Telugu",
+                            )
                         )
                     except LLMIntegrationError as exc:
                         attempts[-1]["retry_error"] = str(exc)
-                        job.warnings.append(
-                            f"Segment {segment['id']} shortening request failed; best completed translation retained."
+                        self._warn(
+                            job,
+                            f"Segment {segment['id']} shortening request failed; best completed translation retained.",
                         )
                         break
+                    new_text = shortened.get(segment["id"])
+                    if not new_text or new_text == segment["translated_text"]:
+                        break
+                    segment["translated_text"] = new_text
+                    self._ensure_telugu_script(job, translator, [segment])
 
                 if best is None:
                     fallback_wav = job.directory / f"segment-{segment['id']:04d}-attempt-0.wav"
                     fallback_dur = probe_duration(fallback_wav)
-                    best = (fallback_wav, fallback_dur, False, segment["translated_text"])
+                    best = (fallback_wav, fallback_dur, False, attempts[0]["translated_text"] if attempts else segment["translated_text"])
+                # The transcript must show the words that were actually spoken.
+                segment["translated_text"] = best[3]
                 canonical_output = job.directory / f"segment-{segment['id']:04d}.wav"
 
                 if index + 1 < len(translated):
@@ -480,18 +635,18 @@ class DubbingJobService:
                     "final_output_duration_seconds": round(final_dur, 3),
                     "timing_error_seconds": timing_error,
                     "retries": len(attempts) - 1,
+                    "pre_shortened": bool(segment.get("pre_shortened")),
                     "time_stretched": best[2],
                     "boundary_clamped": clamped,
                     "translated_text": segment["translated_text"],
                 })
 
                 if best[1] > slot * 1.02:
-                    msg = (
+                    self._warn(
+                        job,
                         f"Segment {segment['id']} required {best[1]:.1f}s in a {slot:.1f}s slot; "
-                        f"boundary clamp safely aligned the speech."
+                        f"boundary clamp safely aligned the speech.",
                     )
-                    timing_conflicts.append(msg)
-                    job.warnings.append(msg)
 
                 generated.append((canonical_output, float(segment["start"])))
 
@@ -504,20 +659,10 @@ class DubbingJobService:
                 round(sum(indicf5_infers) / max(1, len(indicf5_infers)), 3)
             )
 
-            (job.directory / "transcript.json").write_text(
-                json.dumps(
-                    {
-                        "source_language": detected_language,
-                        "segments": translated,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            self._update(job, segments=translated)
+            self._write_transcript(job, detected_language, translated)
 
             # Stage 9: Final video rendering
-            self._update(job, stage="Synchronizing dialogue", progress=82)
             self._update(job, stage="Rendering video", progress=90)
             t0 = time.perf_counter()
             output_path = job.directory / "dubbed-telugu.mp4"
@@ -529,6 +674,7 @@ class DubbingJobService:
                 clean_accompaniment_path,
             )
             stage_timings["final_video_rendering_seconds"] = round(time.perf_counter() - t0, 3)
+            keep_outputs = {video_path, output_path}
 
             # Stage 10: Visual Lip Synchronization (Mode B)
             if job.enable_visual_lipsync:
@@ -556,16 +702,16 @@ class DubbingJobService:
                     stage_timings["visual_lipsync_total_seconds"] = round(time.perf_counter() - t0_lip, 3)
                     skipped_frames = int(lipsync_metrics.get("ambiguous_multi_face_frames_skipped", 0))
                     if skipped_frames:
-                        job.warnings.append(
+                        self._warn(
+                            job,
                             f"Lip sync was skipped on {skipped_frames} sampled frames where multiple faces "
-                            "were visible and no speaker-to-face match was established."
+                            "were visible and no speaker-to-face match was established.",
                         )
                     output_path = lipsync_output_path
-                    if lipsync_audio_wav.is_file():
-                        lipsync_audio_wav.unlink()
+                    keep_outputs.add(lipsync_output_path)
                 except Exception as exc:
                     logger.exception("Visual lip-sync failed: %s; falling back to standard video", exc)
-                    job.warnings.append(f"Visual lip-sync failed ({exc}); retaining standard dubbed video.")
+                    self._warn(job, f"Visual lip-sync failed ({exc}); retaining standard dubbed video.")
 
             total_pipeline_time_s = round(time.perf_counter() - pipeline_start_t, 3)
             stage_timings["total_pipeline_seconds"] = total_pipeline_time_s
@@ -573,6 +719,11 @@ class DubbingJobService:
             final_metrics = {
                 "total_processing_time_seconds": total_pipeline_time_s,
                 "stages": stage_timings,
+                "devices": {
+                    "whisper": self.transcription_service.device,
+                    "diarization": self.reference_selector.diarization.device,
+                    "indicf5": getattr(self.tts_service, "last_metrics", {}).get("device"),
+                },
                 "detected_speakers_count": len(selection.registry),
                 "dialogue_segments_count": len(translated),
                 "indicf5_model_init_seconds": round(sum(indicf5_inits), 3),
@@ -595,17 +746,103 @@ class DubbingJobService:
                 progress=100,
                 output_path=output_path,
                 metrics=final_metrics,
-            )
-            self._update(
-                job,
                 speaker_registry=[
-                    {
-                        **entry,
-                        "speech_generation_status": "completed",
-                    }
+                    {**entry, "speech_generation_status": "completed"}
                     for entry in job.speaker_registry
                 ],
             )
+            self._cleanup_intermediates(job, keep_outputs)
         except Exception as exc:
             logger.exception("Job %s failed with unhandled exception: %s", job.job_id, exc)
-            self._update(job, status="failed", stage="Failed", error=str(exc)[:500])
+            # Keep the stage that failed so the UI can say where it stopped.
+            self._update(job, status="failed", stage=f"Failed: {job.stage}", error=str(exc)[:500])
+
+    # ---------------------------------------------------------------- helpers
+
+    def _preshorten(
+        self,
+        job: DubbingJob,
+        translator: LLMTranslationService,
+        translated: list[dict[str, Any]],
+        references: dict[str, Any],
+    ) -> int:
+        candidates: list[dict[str, Any]] = []
+        for segment in translated:
+            reference = references.get(segment["speaker_id"])
+            if reference is None:
+                continue
+            needed = self.tts_service.required_speed(
+                segment["translated_text"],
+                reference.audio_path,
+                reference.transcript,
+                segment["slot_duration"],
+            )
+            if needed > PRESHORTEN_SPEED_THRESHOLD:
+                budget = compute_speech_budget(segment["slot_duration"])
+                candidates.append({
+                    "id": segment["id"],
+                    "original_text": segment["original_text"],
+                    "translated_text": segment["translated_text"],
+                    "slot_seconds": segment["slot_duration"],
+                    "max_words": budget["target_words"],
+                })
+        if not candidates:
+            return 0
+        self._update(job, stage=f"Tightening {len(candidates)} long translation(s) to fit timing")
+        try:
+            shortened = asyncio.run(translator.shorten_batch(candidates, "Telugu"))
+        except LLMIntegrationError as exc:
+            self._warn(job, f"Pre-synthesis shortening failed ({exc}); long lines will be retried after synthesis.")
+            return 0
+        count = 0
+        by_id = {segment["id"]: segment for segment in translated}
+        for seg_id, text in shortened.items():
+            segment = by_id.get(seg_id)
+            if segment is None or not text.strip() or text == segment["translated_text"]:
+                continue
+            segment["initial_translated_text"] = segment["translated_text"]
+            segment["translated_text"] = text.strip()
+            segment["pre_shortened"] = True
+            count += 1
+        return count
+
+    def _ensure_telugu_script(
+        self,
+        job: DubbingJob,
+        translator: LLMTranslationService,
+        segments: list[dict[str, Any]],
+    ) -> int:
+        pending = {seg["id"]: seg["translated_text"] for seg in segments if needs_script_fix(seg["translated_text"])}
+        if not pending:
+            return 0
+        try:
+            fixed = asyncio.run(translator.fix_script_batch(pending))
+        except LLMIntegrationError as exc:
+            logger.warning("Script fix request failed: %s", exc)
+            fixed = {}
+        by_id = {seg["id"]: seg for seg in segments}
+        count = 0
+        for seg_id, text in fixed.items():
+            if seg_id in by_id and not needs_script_fix(text):
+                by_id[seg_id]["translated_text"] = translator.enforce_glossary(text.strip())
+                count += 1
+        for seg_id in pending:
+            if needs_script_fix(by_id[seg_id]["translated_text"]):
+                self._warn(
+                    job,
+                    f"Segment {seg_id} still contains English letters or digits; "
+                    "the Telugu voice may mispronounce them.",
+                )
+        return count
+
+    @staticmethod
+    def _write_transcript(job: DubbingJob, language: str | None, segments: list[dict[str, Any]]) -> None:
+        (job.directory / "transcript.json").write_text(
+            json.dumps(
+                {"source_language": language, "segments": segments},
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ),
+            encoding="utf-8",
+        )

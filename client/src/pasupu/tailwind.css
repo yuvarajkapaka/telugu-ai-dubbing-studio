@@ -1,0 +1,42 @@
+/*
+ * Pasupu — Tailwind CSS v4 bridge.
+ * `inline` makes utilities reference the live CSS variables, so dark mode
+ * (OS setting or data-theme) switches every utility without dark: variants.
+ */
+
+@theme inline {
+  --color-pasupu: var(--pp-pasupu);
+  --color-pasupu-hover: var(--pp-pasupu-hover);
+  --color-pasupu-soft: var(--pp-pasupu-soft);
+  --color-on-pasupu: var(--pp-on-pasupu);
+
+  --color-night: var(--pp-night);
+  --color-night-raised: var(--pp-night-raised);
+  --color-on-night: var(--pp-on-night);
+  --color-on-night-muted: var(--pp-on-night-muted);
+
+  --color-paper: var(--pp-paper);
+  --color-surface: var(--pp-surface);
+  --color-sunken: var(--pp-sunken);
+  --color-line: var(--pp-line);
+  --color-ink: var(--pp-ink);
+  --color-ink-muted: var(--pp-ink-muted);
+
+  --color-kumkum: var(--pp-kumkum);
+  --color-kumkum-soft: var(--pp-kumkum-soft);
+  --color-leaf: var(--pp-leaf);
+  --color-leaf-soft: var(--pp-leaf-soft);
+
+  --font-sans: var(--pp-font-sans);
+  --font-display: var(--pp-font-sans);
+  --font-telugu: var(--pp-font-telugu);
+  --font-mono: var(--pp-font-mono);
+
+  --shadow-card: var(--pp-shadow-card);
+  --shadow-card-hover: var(--pp-shadow-card-hover);
+  --shadow-pop: var(--pp-shadow-pop);
+
+  --ease-pasupu-out: var(--pp-ease-out);
+  --ease-pasupu-in-out: var(--pp-ease-in-out);
+  --ease-pasupu-exit: var(--pp-ease-exit);
+}

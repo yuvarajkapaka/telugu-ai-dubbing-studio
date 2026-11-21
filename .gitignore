@@ -74,3 +74,6 @@ huggingface_cache/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Presentations and other local documents
+*.pptx

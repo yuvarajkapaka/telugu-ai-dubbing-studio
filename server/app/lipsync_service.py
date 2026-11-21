@@ -31,6 +31,9 @@ class VisualLipSyncService:
             Path(__file__).resolve().parents[1] / "models" / "wav2lip" / "face_detection_yunet_2023mar.onnx"
         )
         self.worker_script = Path(__file__).resolve().with_name("lipsync_worker.py")
+        self.restore_model_path = (
+            Path(__file__).resolve().parents[1] / "models" / "wav2lip" / f"{settings.lipsync_restore_model}.onnx"
+        )
 
     def is_available(self) -> bool:
         return (
@@ -71,6 +74,9 @@ class VisualLipSyncService:
             "batch_size": batch_size,
             "smooth_window": smooth_window,
         }
+        if self.settings.lipsync_face_restore and self.restore_model_path.is_file():
+            payload["restore_model_path"] = str(self.restore_model_path)
+            payload["restore_strength"] = self.settings.lipsync_restore_strength
 
         try:
             proc = subprocess.Popen(
@@ -99,8 +105,10 @@ class VisualLipSyncService:
                 500,
             )
 
+        # Third-party libraries occasionally print to stdout; the reply is the last JSON line.
+        json_lines = [line for line in stdout.splitlines() if line.strip().startswith("{")]
         try:
-            result = json.loads(stdout.strip())
+            result = json.loads(json_lines[-1] if json_lines else stdout.strip())
         except json.JSONDecodeError as exc:
             logger.error("Invalid JSON from lip-sync worker: %s\nStderr: %s", stdout, stderr)
             raise VisualLipSyncError("Invalid response from visual lip-sync worker.", 500) from exc

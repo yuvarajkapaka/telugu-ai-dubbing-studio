@@ -74,7 +74,7 @@ class SynchronizationAndOptimizationTests(unittest.TestCase):
                 {"id": 0, "translated_text": "నమస్కారం"},
                 {"id": 1, "translated_text": "ఎలా ఉన్నారు?"},
             ])
-            service.translate = AsyncMock(return_value=mock_json_response)
+            service.complete = AsyncMock(return_value=mock_json_response)
 
             segments = [
                 {"id": 0, "text": "Hello", "slot_duration": 2.0},
@@ -97,8 +97,9 @@ class SynchronizationAndOptimizationTests(unittest.TestCase):
                 groq_model="mock-model",
             )
             service = LLMTranslationService(settings)
-            # Return invalid non-JSON initially, then valid single strings on fallback
-            service.translate = AsyncMock(side_effect=["Not JSON at all", "నమస్కారం", "ఎలా ఉన్నారు?"])
+            # The structured batch call returns invalid JSON; each segment then falls back.
+            service.complete = AsyncMock(return_value="Not JSON at all")
+            service.translate = AsyncMock(side_effect=["నమస్కారం", "ఎలా ఉన్నారు?"])
 
             segments = [
                 {"id": 0, "text": "Hello", "slot_duration": 2.0},

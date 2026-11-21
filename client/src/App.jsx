@@ -3,19 +3,43 @@ import Navbar from "./components/Navbar";
 import WorkflowStepper from "./components/WorkflowStepper";
 import UploadZone from "./components/UploadZone";
 import ConfigPanel from "./components/ConfigPanel";
-import PipelineTracker from "./components/PipelineTracker";
+import PipelineTracker, { Notes } from "./components/PipelineTracker";
 import ResultsPlayer from "./components/ResultsPlayer";
 import SpeakerRegistry from "./components/SpeakerRegistry";
 import DialogueViewer from "./components/DialogueViewer";
 import JobHistory from "./components/JobHistory";
 import SettingsModal from "./components/SettingsModal";
-import { AlertCircle, Film, AudioWaveform } from "lucide-react";
+import VoiceField from "./components/VoiceField";
+import Hero from "./components/Hero";
+import { AlertTriangle, Music, ScrollText, Users, X } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { crossfade, materialize } from "./pasupu/motion";
+import { currentStepIndex, pipelineSteps } from "./lib/pipeline";
 
-const API = "http://localhost:8000";
+// Set VITE_API_URL at build time when the backend is deployed elsewhere.
+const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("studio"); // 'studio' | 'history'
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("studio"); // 'studio' | 'history' | 'editor'
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [ambientOn, setAmbientOn] = useState(() => {
+    try {
+      return localStorage.getItem("pasupu_ambient") !== "off";
+    } catch {
+      return true;
+    }
+  });
+
+  function toggleAmbient() {
+    setAmbientOn((on) => {
+      try {
+        localStorage.setItem("pasupu_ambient", on ? "off" : "on");
+      } catch {
+        // Storage blocked; the choice lasts for this visit only.
+      }
+      return !on;
+    });
+  }
   const [apiHealth, setApiHealth] = useState("connecting");
 
   // Workflow states
@@ -28,14 +52,8 @@ export default function App() {
   const [error, setError] = useState("");
   const poller = useRef(null);
 
-  // Determine current workflow step (1 to 4)
-  const currentStep = job?.status === "completed"
-    ? 4
-    : job
-    ? 3
-    : video
-    ? 2
-    : 1;
+  // 1 = choosing a video, 2 = dubbing (or failed), 3 = done
+  const currentStep = job?.status === "completed" ? 3 : job ? 2 : 1;
 
   // Check backend health periodically
   useEffect(() => {
@@ -65,7 +83,7 @@ export default function App() {
     if (!file) return;
     const allowed = [".mp4", ".mov", ".mkv", ".webm"];
     if (!allowed.some((ext) => file.name.toLowerCase().endsWith(ext))) {
-      setError("Please choose a valid MP4, MOV, MKV, or WebM video file.");
+      setError("Please select a valid MP4, MOV, MKV, or WebM video file.");
       return;
     }
     setError("");
@@ -180,194 +198,247 @@ export default function App() {
     setSourcePreviewUrl(null);
   }
 
+  function handleSeekToTime(seconds) {
+    const videoElements = document.querySelectorAll("video");
+    videoElements.forEach((vid) => {
+      try {
+        vid.currentTime = seconds;
+        vid.play().catch(() => {});
+      } catch {
+        // Ignore playback error if video not loaded
+      }
+    });
+  }
+
+
   const outputUrl = job?.download_url ? `${API}${job.download_url}` : "";
-  const isRunning = job?.status === "running";
+  const isRunning = job?.status === "running" || job?.status === "queued";
   const isCompleted = job?.status === "completed";
+  const apiOffline = apiHealth === "error";
+
+  const errorBanner = (
+    <AnimatePresence initial={false}>
+      {error && (
+        <motion.div key="error" {...materialize} role="alert" className="pp-callout pp-callout-danger">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <p className="min-w-0 flex-1 break-words">{error}</p>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="shrink-0 rounded p-0.5 transition-colors duration-150 hover:bg-kumkum/10"
+            aria-label="Dismiss"
+          >
+            <X size={16} />
+          </button>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  // Which studio screen is showing: drives the screen-to-screen transition.
+  const studioScreen = !job ? "upload" : isCompleted ? "result" : "progress";
+
+  // Background voice waves follow the job: calm while choosing, busy while
+  // voices are generated (yellow lead wave), settled when done, quiet on failure.
+  const speaking = job?.status === "running" && pipelineSteps(job)[currentStepIndex(job)]?.id === "speak";
+  const waveEnergy = !job ? 0.42 : job.status === "failed" ? 0.08 : isCompleted ? 0.22 : speaking ? 1 : 0.6;
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#182230] flex flex-col font-sans">
-      {/* Navigation */}
-      <Navbar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        onNewDub={resetWorkflow}
-        jobActive={!!job}
-        apiHealth={apiHealth}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-screen flex-col">
+        <Navbar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          onNewDub={resetWorkflow}
+          jobActive={!!job}
+          apiHealth={apiHealth}
+          onOpenAbout={() => setIsAboutOpen(true)}
+        />
 
-      {/* Main Studio Workspace */}
-      <main className="flex-1 mx-auto max-w-7xl w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {activeTab === "history" ? (
-          <JobHistory
-            onSelectJob={loadJobFromHistory}
-            currentJobId={job?.job_id}
-          />
-        ) : (
-          <div className="space-y-6">
-            {/* Compact Introduction */}
-            <div className="space-y-1">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#182230] font-display">
-                Telugu AI Dubbing Studio
-              </h1>
-              <p className="text-xs sm:text-sm text-[#64748B] max-w-2xl leading-relaxed">
-                Turn your videos into natural Telugu dialogue while preserving each speaker's voice and background audio.
-              </p>
-            </div>
-
-            {/* Compact Workflow Indicator */}
-            <WorkflowStepper currentStep={currentStep} />
-
-            {/* Error Callout */}
-            {error && (
-              <div className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-3 text-xs text-[#991B1B] flex items-start gap-2.5 shadow-sm">
-                <AlertCircle className="h-4 w-4 shrink-0 text-[#C24141] mt-0.5" />
-                <div className="flex-1 leading-snug">{error}</div>
-                <button
-                  type="button"
-                  onClick={() => setError("")}
-                  className="text-[#991B1B] hover:text-[#7F1D1D] font-mono text-[11px]"
-                >
-                  Dismiss
-                </button>
-              </div>
+        <div className="relative isolate flex-1">
+        <VoiceField energy={waveEnergy} accent={speaking || isCompleted} paused={!ambientOn} />
+        <main className="relative mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+          <AnimatePresence mode="wait" initial={false}>
+            {activeTab === "history" && (
+              <motion.div key="history" {...crossfade}>
+                <JobHistory
+                  onSelectJob={loadJobFromHistory}
+                  currentJobId={job?.job_id}
+                  onStartNew={() => {
+                    resetWorkflow();
+                    setActiveTab("studio");
+                  }}
+                />
+              </motion.div>
             )}
 
-            {/* 2-Column Production Workspace */}
-            <div className="grid gap-6 lg:grid-cols-12 items-start">
-              {/* Left Column: Upload & Configure */}
-              <div className="lg:col-span-5 space-y-5">
-                <UploadZone
-                  video={video}
-                  onFileSelect={handleFileSelect}
-                  onClear={handleClearVideo}
-                  disabled={isRunning}
-                  sourcePreviewUrl={sourcePreviewUrl}
-                />
-
-                <ConfigPanel
-                  sourceLanguage={sourceLanguage}
-                  setSourceLanguage={setSourceLanguage}
-                  backgroundLevel={backgroundLevel}
-                  setBackgroundLevel={setBackgroundLevel}
-                  enableVisualLipsync={enableVisualLipsync}
-                  setEnableVisualLipsync={setEnableVisualLipsync}
-                  onSubmit={startDubbing}
-                  disabled={isRunning}
-                  isRunning={isRunning}
-                  hasVideo={!!video}
-                />
-              </div>
-
-              {/* Right Column: Processing, Results & Transcripts */}
-              <div className="lg:col-span-7 space-y-5">
-                {/* Empty State before job begins */}
-                {!job && (
-                  <div className="studio-card p-8 sm:p-10 text-center space-y-3.5">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#3457D5]">
-                      <Film size={22} />
+            {activeTab === "editor" && (
+              <motion.div key="editor" {...crossfade}>
+                {job?.segments?.length > 0 ? (
+                  <div className="mx-auto max-w-3xl">
+                    <DialogueViewer
+                      segments={job.segments}
+                      sourceLanguage={job.source_language || sourceLanguage}
+                      onSeekSegment={handleSeekToTime}
+                      maxHeight="max-h-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="pp-card mx-auto flex max-w-3xl flex-col items-center gap-3 px-6 py-14 text-center">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-full bg-sunken text-ink-muted">
+                      <ScrollText size={22} />
+                    </span>
+                    <div>
+                      <p className="font-semibold">No transcript yet</p>
+                      <p className="text-sm text-ink-muted">Dub a video, or open one from History, to read its Telugu transcript here.</p>
                     </div>
-                    <div className="space-y-1">
-                      <h3 className="text-sm font-bold text-[#182230]">
-                        Production Workspace
-                      </h3>
-                      <p className="text-xs text-[#64748B] max-w-md mx-auto leading-relaxed">
-                        Select a video to preview it and configure background audio balance.
-                        When you start dubbing, live transcription, speaker diarization, and Telugu synthesis will display here.
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-left">
-                      <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-0.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#3457D5]">
-                          Speech Budget
-                        </span>
-                        <p className="text-[11px] text-[#64748B]">
-                          Calibrated syllables prevent Telugu dialogue overflow
-                        </p>
-                      </div>
-
-                      <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-0.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#3457D5]">
-                          Demucs Stems
-                        </span>
-                        <p className="text-[11px] text-[#64748B]">
-                          Retains music and ambient sound while isolating speech
-                        </p>
-                      </div>
-
-                      <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-0.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#21845A]">
-                          Boundary Fade
-                        </span>
-                        <p className="text-[11px] text-[#64748B]">
-                          Prevents speech from overlapping consecutive turns
-                        </p>
-                      </div>
-                    </div>
+                    <button type="button" onClick={() => setActiveTab("studio")} className="pp-btn pp-btn-primary mt-1">
+                      Go to Studio
+                    </button>
                   </div>
                 )}
+              </motion.div>
+            )}
 
-                {/* Pipeline Progress Indicator */}
-                {job && (
-                  <PipelineTracker
-                    job={job}
-                    error={error}
-                    onRetry={() => startDubbing()}
-                  />
-                )}
+            {activeTab === "studio" && (
+              <motion.div key="studio" {...crossfade}>
+                <AnimatePresence mode="wait" initial={false}>
+                  {/* Screen 1: choose a video */}
+                  {studioScreen === "upload" && (
+                    <motion.div key="upload" {...materialize} className="space-y-6">
+                      <Hero />
 
-                {/* Dubbed Video Player on Completion */}
-                {isCompleted && outputUrl && (
-                  <ResultsPlayer
-                    job={job}
-                    outputUrl={outputUrl}
-                    sourcePreviewUrl={sourcePreviewUrl}
-                    onNewDub={resetWorkflow}
-                  />
-                )}
+                      {errorBanner}
 
-                {/* Speaker Registry */}
-                {job?.speaker_registry?.length > 0 && (
-                  <SpeakerRegistry speakerRegistry={job.speaker_registry} />
-                )}
+                      <section className="pp-card grid gap-6 p-5 sm:p-6 lg:grid-cols-2 lg:gap-8">
+                        <div className="min-w-0 space-y-3">
+                          <h2 className="text-base font-bold">1. Your video</h2>
+                          <UploadZone
+                            video={video}
+                            onFileSelect={handleFileSelect}
+                            onClear={handleClearVideo}
+                            disabled={isRunning}
+                            sourcePreviewUrl={sourcePreviewUrl}
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-3">
+                          <h2 className="text-base font-bold">2. Options</h2>
+                          <ConfigPanel
+                            sourceLanguage={sourceLanguage}
+                            setSourceLanguage={setSourceLanguage}
+                            backgroundLevel={backgroundLevel}
+                            setBackgroundLevel={setBackgroundLevel}
+                            enableVisualLipsync={enableVisualLipsync}
+                            setEnableVisualLipsync={setEnableVisualLipsync}
+                            onSubmit={startDubbing}
+                            disabled={isRunning}
+                            isRunning={isRunning}
+                            hasVideo={!!video}
+                            apiOffline={apiOffline}
+                          />
+                        </div>
+                      </section>
 
-                {/* Synchronized Telugu Dialogue Table */}
-                {job?.segments?.length > 0 && (
-                  <DialogueViewer
-                    segments={job.segments}
-                    sourceLanguage={job.source_language || sourceLanguage}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
+                      <section className="grid gap-3 sm:grid-cols-3">
+                        {[
+                          { icon: Users, title: "Keeps each voice", body: "Every speaker sounds like themselves, in Telugu." },
+                          { icon: Music, title: "Keeps the music", body: "Only the dialogue is replaced; the soundtrack stays." },
+                          { icon: ScrollText, title: "Fits the timing", body: "Lines are written to match each speaker's pauses." },
+                        ].map(({ icon: Icon, title, body }) => (
+                          <div key={title} className="flex gap-3 px-1 py-2">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface shadow-card">
+                              <Icon size={17} />
+                            </span>
+                            <div>
+                              <p className="text-sm font-semibold">{title}</p>
+                              <p className="text-sm text-ink-muted">{body}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </section>
+                    </motion.div>
+                  )}
 
-      {/* Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        apiHealth={apiHealth}
-        apiUrl={API}
-      />
+                  {/* Screen 2: dubbing in progress, or failed */}
+                  {studioScreen === "progress" && (
+                    <motion.div key="progress" {...materialize} className="space-y-6">
+                      <WorkflowStepper currentStep={currentStep} />
+                      {errorBanner}
+                      <div className="grid items-start gap-6 lg:grid-cols-12">
+                        <aside className="pp-card order-2 min-w-0 space-y-3 p-4 lg:order-1 lg:col-span-5">
+                          {sourcePreviewUrl ? (
+                            <div className="pp-frame rounded-xl">
+                              <video src={sourcePreviewUrl} controls playsInline className="aspect-video w-full object-contain" />
+                            </div>
+                          ) : null}
+                          <div>
+                            <p className="truncate text-sm font-semibold">{video?.name || "Video from history"}</p>
+                            <p className="pp-hint">
+                              {job.source_language ? `Detected: ${job.source_language.toUpperCase()} → Telugu` : "Into Telugu"}
+                              {job.enable_visual_lipsync ? " · lip-sync on" : ""}
+                            </p>
+                          </div>
+                          {job.status === "failed" && (
+                            <button type="button" onClick={resetWorkflow} className="pp-btn pp-btn-secondary w-full">
+                              Choose another video
+                            </button>
+                          )}
+                        </aside>
+                        <div className="order-1 min-w-0 lg:order-2 lg:col-span-7">
+                          <PipelineTracker job={job} error={error} onRetry={video ? () => startDubbing() : null} />
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
 
-      {/* Clean Footer */}
-      <footer className="border-t border-[#E2E8F0] bg-white py-4 text-center text-xs text-[#64748B] font-mono">
-        <div className="mx-auto max-w-7xl px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <p>Telugu AI Dubbing Studio &middot; Production Pipeline</p>
-          <div className="flex items-center gap-3 text-[#94A3B8]">
-            <span>Faster-Whisper</span>
-            <span>&middot;</span>
-            <span>Pyannote</span>
-            <span>&middot;</span>
-            <span>IndicF5</span>
-            <span>&middot;</span>
-            <span>Demucs</span>
-          </div>
+                  {/* Screen 3: results */}
+                  {studioScreen === "result" && (
+                    <motion.div key="result" {...materialize} className="space-y-6">
+                      <WorkflowStepper currentStep={currentStep} />
+                      {errorBanner}
+                      {outputUrl && (
+                        <ResultsPlayer job={job} outputUrl={outputUrl} sourcePreviewUrl={sourcePreviewUrl} onNewDub={resetWorkflow} />
+                      )}
+                      <div className="grid items-start gap-6 lg:grid-cols-12">
+                        <div className="min-w-0 lg:col-span-8">
+                          <DialogueViewer
+                            segments={job.segments}
+                            sourceLanguage={job.source_language || sourceLanguage}
+                            onSeekSegment={handleSeekToTime}
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-6 lg:col-span-4">
+                          <SpeakerRegistry speakerRegistry={job.speaker_registry} />
+                          <Notes warnings={job.warnings} />
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
         </div>
-      </footer>
-    </div>
+
+        <SettingsModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} apiHealth={apiHealth} apiUrl={API} />
+
+        <footer className="border-t border-line py-5 text-xs text-ink-muted">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
+            <span>
+              Telugu Dub Studio · AI video dubbing into <span lang="te">తెలుగు</span>
+            </span>
+            <button
+              type="button"
+              onClick={toggleAmbient}
+              aria-pressed={ambientOn}
+              className="rounded-md px-2 py-1 transition-colors duration-150 hover:bg-sunken hover:text-ink"
+            >
+              Background motion: {ambientOn ? "on" : "off"}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </MotionConfig>
   );
 }

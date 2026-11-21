@@ -1,1 +1,5 @@
+# Install in server/.venv-diarization. CUDA build of torch (needs NVIDIA driver >= CUDA 13):
+#   pip install -r requirements-diarization.txt
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
 pyannote.audio>=4.0,<5

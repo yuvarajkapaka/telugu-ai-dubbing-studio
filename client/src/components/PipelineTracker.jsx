@@ -1,202 +1,207 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { AlertTriangle, Check, ChevronDown, LoaderCircle, RefreshCw } from "lucide-react";
 import {
-  CheckCircle2,
-  LoaderCircle,
-  AlertCircle,
-  Clock,
-  Layers,
-  Sparkles,
-  RefreshCw,
-  AudioWaveform,
-  Users,
-  Languages,
-  Mic,
-  Cpu,
-  Film
-} from "lucide-react";
+  currentStepIndex,
+  estimateRemaining,
+  formatDuration,
+  pipelineSteps,
+  speakerColor,
+  speakerName,
+  speechProgress,
+} from "../lib/pipeline";
+import { iconSwap, listItem, materialize } from "../pasupu/motion";
 
-export const PIPELINE_STAGES = [
-  { id: "extract", label: "Extract Audio", percent: 10, icon: AudioWaveform },
-  { id: "separate", label: "Demucs Stem Separation", percent: 15, icon: Layers },
-  { id: "transcribe", label: "Faster-Whisper Transcription", percent: 20, icon: Languages },
-  { id: "diarize", label: "Pyannote Speaker Diarization", percent: 28, icon: Users },
-  { id: "translate", label: "Telugu Dialogue Translation", percent: 35, icon: Sparkles },
-  { id: "synthesize", label: "IndicF5 Telugu Voice Synthesis", percent: 50, icon: Mic },
-  { id: "sync", label: "Dialogue Synchronization & Fade", percent: 82, icon: Cpu },
-  { id: "render", label: "Master MP4 Rendering", percent: 90, icon: Film },
-];
+function useElapsed(running) {
+  const startRef = useRef(null);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!running) return undefined;
+    if (startRef.current == null) startRef.current = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startRef.current) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return elapsed;
+}
+
+function StepIcon({ step, state }) {
+  const Icon = step.icon;
+  return (
+    <span
+      className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-200 ${
+        state === "done" ? "bg-night text-pasupu" : state === "active" ? "bg-pasupu text-on-pasupu" : "bg-sunken text-ink-muted"
+      }`}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span key={state} {...iconSwap} className="flex">
+          {state === "done" ? (
+            <Check size={14} strokeWidth={3} />
+          ) : state === "active" ? (
+            <LoaderCircle size={14} className="animate-spin" />
+          ) : (
+            <Icon size={14} />
+          )}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+function StepRow({ step, state, detail }) {
+  return (
+    <li className="flex items-center gap-3 py-1.5">
+      <StepIcon step={step} state={state} />
+      <span
+        className={`text-sm transition-colors duration-200 ${
+          state === "pending" ? "text-ink-muted" : state === "active" ? "font-semibold" : ""
+        }`}
+      >
+        {step.label}
+      </span>
+      {detail && <span className="pp-num ml-auto text-xs text-ink-muted">{detail}</span>}
+    </li>
+  );
+}
+
+function LiveLines({ segments, voicedCount }) {
+  if (!segments?.length) return null;
+  return (
+    <motion.div {...materialize} className="space-y-2">
+      <p className="pp-eyebrow">Telugu lines</p>
+      <ul className="pp-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
+        {segments.map((segment, index) => {
+          const voiced = index < voicedCount;
+          return (
+            <motion.li
+              key={segment.id ?? index}
+              initial={listItem.initial}
+              animate={listItem.animate}
+              transition={{ delay: Math.min(index, 10) * 0.04 }}
+              className={`flex gap-3 rounded-lg px-3 py-2 transition-colors duration-300 ${voiced ? "bg-sunken" : "bg-surface"}`}
+            >
+              <span
+                className="mt-2 h-2 w-2 shrink-0 rounded-full"
+                style={{ background: speakerColor(segment.speaker_id) }}
+                title={speakerName(segment.speaker_id)}
+              />
+              <div className="min-w-0">
+                <p lang="te" className={`text-base font-medium leading-relaxed transition-colors duration-300 ${voiced ? "" : "text-ink-muted"}`}>
+                  {segment.translated_text}
+                </p>
+                <p className="truncate text-xs text-ink-muted">{segment.original_text}</p>
+              </div>
+              <AnimatePresence initial={false}>
+                {voiced && (
+                  <motion.span {...iconSwap} className="ml-auto mt-1.5 shrink-0 text-leaf">
+                    <Check size={14} strokeWidth={3} />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </motion.li>
+          );
+        })}
+      </ul>
+    </motion.div>
+  );
+}
 
 export default function PipelineTracker({ job, error, onRetry }) {
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    if (!job || job.status === "completed" || job.status === "failed") return;
-    const start = Date.now();
-    const interval = setInterval(() => {
-      setElapsed(Math.floor((Date.now() - start) / 1000));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [job?.status]);
-
+  const isRunning = job?.status === "running" || job?.status === "queued";
+  const elapsed = useElapsed(isRunning);
   if (!job) return null;
 
-  const isRunning = job.status === "running";
-  const isCompleted = job.status === "completed";
   const isFailed = job.status === "failed";
+  const steps = pipelineSteps(job);
+  const activeIndex = currentStepIndex(job, steps);
+  const speech = speechProgress(job.stage);
+  const remaining = estimateRemaining(job);
+  const speakIndex = steps.findIndex((s) => s.id === "speak");
+  const voicedCount = speech ? speech.current - 1 : activeIndex > speakIndex ? job.segments?.length ?? 0 : 0;
 
-  function formatTime(sec) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}m ${s < 10 ? "0" : ""}${s}s`;
+  if (isFailed) {
+    return (
+      <motion.div {...materialize} className="pp-card space-y-4 p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-kumkum-soft text-kumkum">
+            <AlertTriangle size={18} />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-lg font-bold">Dubbing stopped</h2>
+            <p className="text-sm text-ink-muted">
+              {/^failed:/i.test(job.stage || "")
+                ? `Stopped at: ${steps[activeIndex]?.label.toLowerCase()}.`
+                : "The server stopped this job."}
+            </p>
+            <p className="pp-num rounded-lg bg-sunken p-3 text-xs leading-relaxed break-words">
+              {job.error || error || "An unexpected error occurred."}
+            </p>
+          </div>
+        </div>
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="pp-btn pp-btn-night">
+            <RefreshCw size={15} />
+            Try again
+          </button>
+        )}
+      </motion.div>
+    );
   }
 
   return (
-    <div className="studio-card p-5 space-y-4">
-      {/* Header with Stage Name & Progress */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3.5">
-        <div>
-          <div className="flex items-center gap-2">
-            {isRunning && <LoaderCircle size={16} className="animate-spin text-[#3457D5]" />}
-            {isCompleted && <CheckCircle2 className="text-[#21845A]" size={16} />}
-            {isFailed && <AlertCircle className="text-[#C24141]" size={16} />}
-
-            <h3 className="text-sm font-bold text-[#182230]">
-              {job.stage || (isRunning ? "Processing Pipeline..." : "Pipeline Initialized")}
-            </h3>
-          </div>
-          <p className="text-xs text-[#64748B] mt-0.5 font-mono">
-            Job ID: {job.job_id.slice(0, 10)}... &middot; Target: Telugu
+    <div className="pp-card space-y-5 p-5 sm:p-6">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="text-lg font-bold">Dubbing your video</h2>
+          <p className="pp-num text-sm text-ink-muted">
+            {formatDuration(elapsed)} elapsed
+            {remaining != null && <span className="text-ink"> · ~{formatDuration(remaining)} left</span>}
           </p>
         </div>
-
-        <div className="flex items-center gap-3 font-mono text-xs">
-          {isRunning && (
-            <div className="flex items-center gap-1.5 text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-md px-2.5 py-1">
-              <Clock size={12} className="text-[#3457D5]" />
-              <span>{formatTime(elapsed)}</span>
-            </div>
-          )}
-          <span className="text-xl font-bold text-[#3457D5] font-display">
-            {job.progress}%
-          </span>
-        </div>
-      </div>
-
-      {/* Progress Bar */}
-      <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
         <div
-          className={`h-full rounded-full transition-all duration-300 ${
-            isFailed
-              ? "bg-[#C24141]"
-              : isCompleted
-              ? "bg-[#21845A]"
-              : "bg-[#3457D5]"
-          }`}
-          style={{ width: `${Math.max(4, job.progress)}%` }}
-        />
+          className="pp-progress"
+          role="progressbar"
+          aria-valuenow={job.progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Dubbing progress"
+          data-active={isRunning}
+        >
+          <span style={{ "--pp-value": Math.max(0.03, job.progress / 100) }} />
+        </div>
+        {remaining == null && <p className="pp-hint">Usually about a minute for a 30-second clip.</p>}
       </div>
 
-      {/* Refined Vertical Pipeline Stages */}
-      <div className="space-y-1.5 pt-1">
-        {(job?.enable_visual_lipsync
-          ? [
-              ...PIPELINE_STAGES,
-              { id: "lipsync", label: "Visual Lip Sync (Mouth Movement)", percent: 93, icon: Sparkles },
-            ]
-          : PIPELINE_STAGES
-        ).map((stage, idx) => {
-          const isDone = job.progress >= stage.percent + 5 || isCompleted;
-          const isCurrent =
-            isRunning &&
-            job.progress >= stage.percent - 5 &&
-            (job.progress < stage.percent + 15 || stage.id === "render");
-          const isPending = !isDone && !isCurrent;
-          const Icon = stage.icon;
+      <ol>
+        {steps.map((step, index) => (
+          <StepRow
+            key={step.id}
+            step={step}
+            state={index < activeIndex ? "done" : index === activeIndex ? "active" : "pending"}
+            detail={step.id === "speak" && speech ? `${speech.current} of ${speech.total}` : null}
+          />
+        ))}
+      </ol>
 
-          return (
-            <div
-              key={stage.id}
-              className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs transition-colors ${
-                isDone
-                  ? "bg-[#F8FAFC] text-[#182230]"
-                  : isCurrent
-                  ? "bg-[#EEF2FF] text-[#3457D5] font-semibold border border-[#C7D2FE]"
-                  : "bg-transparent text-[#94A3B8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="font-mono text-[11px] text-[#94A3B8] w-4">{idx + 1}.</span>
-                <Icon
-                  size={14}
-                  className={
-                    isDone
-                      ? "text-[#21845A]"
-                      : isCurrent
-                      ? "text-[#3457D5]"
-                      : "text-[#94A3B8]"
-                  }
-                />
-                <span className={isDone ? "text-[#182230]" : isCurrent ? "text-[#3457D5]" : "text-[#64748B]"}>
-                  {stage.label}
-                </span>
-              </div>
+      <LiveLines segments={job.segments} voicedCount={voicedCount} />
 
-              <div className="font-mono text-[11px]">
-                {isDone ? (
-                  <span className="text-[#21845A] font-medium flex items-center gap-1">
-                    <CheckCircle2 size={12} /> Complete
-                  </span>
-                ) : isCurrent ? (
-                  <span className="text-[#3457D5] font-medium flex items-center gap-1">
-                    <LoaderCircle size={11} className="animate-spin" /> In Progress
-                  </span>
-                ) : (
-                  <span className="text-[#94A3B8]">{stage.percent}%</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Error Callout with Actionable Recovery */}
-      {isFailed && (
-        <div className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B] space-y-2">
-          <div className="flex items-start gap-2">
-            <AlertCircle size={16} className="text-[#C24141] shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <p className="font-semibold text-[#991B1B]">Dubbing pipeline encountered an issue</p>
-              <p className="text-[11px] text-[#7F1D1D] font-mono leading-relaxed">
-                {job.error || error || "An unexpected error occurred during execution."}
-              </p>
-            </div>
-          </div>
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2] transition"
-            >
-              <RefreshCw size={12} />
-              <span>Retry Job</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Warnings & Safeguards */}
-      {job.warnings?.length > 0 && (
-        <div className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3 text-xs text-[#92400E] space-y-1">
-          <span className="font-semibold flex items-center gap-1 text-[11px] uppercase tracking-wider">
-            <AlertCircle size={12} /> Pipeline Safeguards
-          </span>
-          <ul className="text-[11px] space-y-0.5 list-disc list-inside">
-            {job.warnings.map((w, idx) => (
-              <li key={idx}>{w}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <Notes warnings={job.warnings} />
     </div>
+  );
+}
+
+export function Notes({ warnings }) {
+  if (!warnings?.length) return null;
+  return (
+    <details className="group rounded-xl bg-pasupu-soft px-4 py-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between font-medium">
+        {warnings.length} {warnings.length === 1 ? "note" : "notes"} about this video
+        <ChevronDown size={16} className="transition-transform duration-200 ease-pasupu-out group-open:rotate-180" />
+      </summary>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-muted">
+        {warnings.map((warning, index) => (
+          <li key={index}>{warning}</li>
+        ))}
+      </ul>
+    </details>
   );
 }

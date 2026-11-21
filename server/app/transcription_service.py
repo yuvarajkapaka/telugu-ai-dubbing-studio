@@ -1,9 +1,35 @@
+import logging
+import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
 from .config import Settings
+
+logger = logging.getLogger(__name__)
+
+
+def _register_nvidia_dlls() -> None:
+    """Expose pip-installed CUDA 12 libraries (nvidia-cublas-cu12, nvidia-cudnn-cu12)
+    to CTranslate2 on Windows; on Linux the wheels' rpath already handles this."""
+    if sys.platform != "win32":
+        return
+    try:
+        import nvidia  # namespace package from the nvidia-* wheels
+    except ImportError:
+        return
+    for root in getattr(nvidia, "__path__", []):
+        for bin_dir in Path(root).glob("*/bin"):
+            try:
+                os.add_dll_directory(str(bin_dir))
+            except OSError:
+                continue
+            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+_register_nvidia_dlls()
 
 
 class TranscriptionError(Exception):
@@ -30,15 +56,34 @@ class WhisperTranscriptionService:
         self.settings = settings
         self._model: Any | None = None
         self._model_lock = Lock()
+        self.device: str | None = None
 
     def transcribe(self, audio_path: Path) -> TranscriptionResult:
+        try:
+            return self._transcribe(audio_path)
+        except TranscriptionError as exc:
+            if self.device != "cuda" or (self.settings.transcription_device or "auto").lower() == "cuda":
+                raise
+            # Missing cuDNN/cuBLAS DLLs often only surface at inference time.
+            logger.warning("Whisper CUDA inference failed (%s); retrying on CPU.", exc.__cause__)
+            with self._model_lock:
+                from faster_whisper import WhisperModel
+
+                self._model = WhisperModel(
+                    self.settings.transcription_model, device="cpu", compute_type="int8"
+                )
+                self.device = "cpu"
+            return self._transcribe(audio_path)
+
+    def _transcribe(self, audio_path: Path) -> TranscriptionResult:
         model = self._get_model()
         try:
             segments, info = model.transcribe(
                 str(audio_path),
                 beam_size=5,
                 word_timestamps=True,
-                vad_filter=False,
+                # VAD stops Whisper inventing dialogue over music and silence.
+                vad_filter=self.settings.transcription_vad_filter,
             )
             results = []
             for segment in segments:
@@ -94,14 +139,48 @@ class WhisperTranscriptionService:
                     "Faster-Whisper is not installed on the server."
                 ) from exc
 
+            device = self._resolve_device()
+            compute_type = self.settings.transcription_compute_type or (
+                "float16" if device == "cuda" else "int8"
+            )
             try:
                 self._model = WhisperModel(
                     self.settings.transcription_model,
-                    device="cpu",
-                    compute_type="int8",
+                    device=device,
+                    compute_type=compute_type,
                 )
             except Exception as exc:
-                raise TranscriptionError(
-                    "The transcription model could not be loaded."
-                ) from exc
+                if device != "cuda":
+                    raise TranscriptionError(
+                        "The transcription model could not be loaded."
+                    ) from exc
+                # CUDA/cuDNN problems should degrade to CPU, not fail the job.
+                logger.warning("Whisper CUDA load failed (%s); falling back to CPU int8.", exc)
+                try:
+                    self._model = WhisperModel(
+                        self.settings.transcription_model,
+                        device="cpu",
+                        compute_type="int8",
+                    )
+                    device = "cpu"
+                except Exception as cpu_exc:
+                    raise TranscriptionError(
+                        "The transcription model could not be loaded."
+                    ) from cpu_exc
+            self.device = device
+            logger.info("Whisper '%s' loaded on %s.", self.settings.transcription_model, device)
             return self._model
+
+    def warm_up(self) -> None:
+        self._get_model()
+
+    def _resolve_device(self) -> str:
+        requested = (self.settings.transcription_device or "auto").strip().lower()
+        if requested != "auto":
+            return requested
+        try:
+            import ctranslate2
+
+            return "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+        except Exception:
+            return "cpu"

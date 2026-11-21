@@ -1,0 +1,66 @@
+/*
+ * Pasupu — motion utilities (CSS-only apps). React apps use motion.js presets.
+ *
+ * Rules: animate transform, opacity and filter only. Enters materialize
+ * (fade + 8px rise + 4px blur); exits are quicker and smaller. Nothing loops
+ * to get attention. Everything collapses under prefers-reduced-motion.
+ */
+
+@keyframes pp-materialize {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+@keyframes pp-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Entering content. backwards fill: delayed items stay hidden until their turn. */
+.pp-enter {
+  animation: pp-materialize var(--pp-dur-enter) var(--pp-ease-out) backwards;
+}
+
+/* Lists: give each item style="--pp-i: <index>" for a 40ms stagger (capped at 10). */
+.pp-stagger > * {
+  animation: pp-materialize var(--pp-dur-enter) var(--pp-ease-out) backwards;
+  animation-delay: calc(min(var(--pp-i, 0), 10) * 40ms);
+}
+
+.pp-fade-in {
+  animation: pp-fade var(--pp-dur-base) var(--pp-ease-out) backwards;
+}
+
+/* Marching ants: dashed SVG outlines that move while something is being dragged over them. */
+@keyframes pp-march {
+  to { stroke-dashoffset: -28; }
+}
+.pp-march {
+  animation: pp-march 0.9s linear infinite;
+}
+
+/* Progress sheen: a soft highlight that sweeps the fill only while work is running. */
+@keyframes pp-sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

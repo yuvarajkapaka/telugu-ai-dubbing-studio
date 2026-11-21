@@ -1,0 +1,11 @@
+/*
+ * Pasupu — single entry for Tailwind v4 apps:
+ *   @import "tailwindcss";
+ *   @import "./pasupu/pasupu.css";
+ * Component classes sit in the `components` layer so utilities (pl-8, w-auto…) can override them.
+ * Non-Tailwind apps link tokens.css, components.css and motion.css directly.
+ */
+@import "./tokens.css";
+@import "./tailwind.css";
+@import "./components.css" layer(components);
+@import "./motion.css" layer(utilities);

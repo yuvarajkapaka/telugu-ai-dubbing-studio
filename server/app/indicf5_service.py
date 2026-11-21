@@ -18,6 +18,8 @@ from .sync_service import estimate_telugu_duration
 logger = logging.getLogger(__name__)
 
 INDICF5_SAMPLE_RATE = 24_000
+# Highest speed the worker accepts; beyond this the clip cannot be compressed further.
+MAX_SPEED = 3.0
 SUPPORTED_REFERENCE_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac"}
 
 
@@ -36,6 +38,7 @@ class IndicF5TTSService:
         self._model_lock = Lock()
         self._inference_lock = Lock()
         self._worker: subprocess.Popen[str] | None = None
+        self._stderr_file = None
         self.last_metrics: dict[str, Any] = {}
 
     def synthesize(
@@ -51,17 +54,11 @@ class IndicF5TTSService:
         model = self._get_model()
 
         if speed is None:
-            ref_bytes = max(1, len(reference_transcript.strip().encode("utf-8")))
-            gen_bytes = max(1, len(text.strip().encode("utf-8")))
             if target_duration is not None and target_duration > 0:
-                try:
-                    with wave.open(str(reference_audio_path), "rb") as wf:
-                        ref_dur = wf.getnframes() / wf.getframerate()
-                except Exception:
-                    ref_dur = target_duration
-                raw_predicted = (ref_dur / ref_bytes) * gen_bytes
-                calibrated = raw_predicted / target_duration
-                speed = max(1.0, min(3.0, round(calibrated, 2)))
+                calibrated = self.required_speed(
+                    text, reference_audio_path, reference_transcript, target_duration
+                )
+                speed = max(1.0, min(MAX_SPEED, round(calibrated, 2)))
             else:
                 speed = 2.2
 
@@ -119,6 +116,27 @@ class IndicF5TTSService:
 
         return output_path
 
+    @staticmethod
+    def required_speed(
+        text: str,
+        reference_audio_path: Path,
+        reference_transcript: str,
+        target_duration: float,
+    ) -> float:
+        """Speed IndicF5 needs for `text` to fill `target_duration`.
+
+        F5 sizes its output as ref_seconds * gen_bytes / ref_bytes / speed, so
+        this predicts the generated length before running the model.
+        """
+        ref_bytes = max(1, len(reference_transcript.strip().encode("utf-8")))
+        gen_bytes = max(1, len(text.strip().encode("utf-8")))
+        try:
+            with wave.open(str(reference_audio_path), "rb") as wf:
+                ref_dur = wf.getnframes() / wf.getframerate()
+        except Exception:
+            ref_dur = target_duration
+        return (ref_dur / ref_bytes) * gen_bytes / max(0.05, target_duration)
+
     def _get_model(self) -> Any:
         if self._model is not None:
             return self._model
@@ -162,6 +180,27 @@ class IndicF5TTSService:
                 raise IndicF5Error("IndicF5 model could not be loaded.") from exc
             return self._model
 
+    def warm_up(self) -> None:
+        """Start the isolated worker and load IndicF5 before the first job needs it."""
+        if self._get_model() is not None:
+            return
+        with self._inference_lock:
+            response = self._send_worker_request({"warmup": True, **self._model_request_fields()})
+        logger.info(
+            "IndicF5 worker ready on %s (load %.1fs).",
+            response.get("device"),
+            float(response.get("init_time_s", 0.0)),
+        )
+
+    def _model_request_fields(self) -> dict[str, Any]:
+        return {
+            "model_id": self.settings.indicf5_model_id,
+            "cache_dir": self.settings.indicf5_cache_dir,
+            "revision": self.settings.indicf5_revision,
+            "local_files_only": self.settings.indicf5_local_files_only,
+            "nfe_step": self.settings.indicf5_nfe_step,
+        }
+
     def _run_worker(
         self,
         text: str,
@@ -170,7 +209,23 @@ class IndicF5TTSService:
         output_path: Path,
         speed: float = 1.0,
     ) -> dict[str, Any]:
+        request = {
+            "text": text,
+            "reference_audio_path": str(reference_audio_path),
+            "reference_transcript": reference_transcript,
+            "output_path": str(output_path),
+            "speed": speed,
+            **self._model_request_fields(),
+        }
+        return self._send_worker_request(request)
+
+    def _ensure_worker(self) -> subprocess.Popen[str]:
         if self._worker is None or self._worker.poll() is not None:
+            log_path = self.settings.job_output_dir / "indicf5-worker.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            if self._stderr_file is not None:
+                self._stderr_file.close()
+            self._stderr_file = log_path.open("a", encoding="utf-8")
             try:
                 self._worker = subprocess.Popen(
                     [
@@ -179,27 +234,20 @@ class IndicF5TTSService:
                     ],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    stderr=self._stderr_file,
                     text=True,
+                    encoding="utf-8",
                     cwd=str(Path(__file__).resolve().parents[1]),
                     env={**dict(os.environ), "HF_HUB_OFFLINE": "1"},
                 )
             except OSError as exc:
                 raise IndicF5Error("The isolated IndicF5 environment could not be started.") from exc
+        return self._worker
 
+    def _send_worker_request(self, request: dict[str, Any]) -> dict[str, Any]:
+        self._ensure_worker()
         assert self._worker.stdin is not None
         assert self._worker.stdout is not None
-        request = {
-            "text": text,
-            "reference_audio_path": str(reference_audio_path),
-            "reference_transcript": reference_transcript,
-            "output_path": str(output_path),
-            "model_id": self.settings.indicf5_model_id,
-            "cache_dir": self.settings.indicf5_cache_dir,
-            "revision": self.settings.indicf5_revision,
-            "local_files_only": self.settings.indicf5_local_files_only,
-            "speed": speed,
-        }
         try:
             self._worker.stdin.write(json.dumps(request) + "\n")
             self._worker.stdin.flush()

@@ -3,3 +3,8 @@ uvicorn
 pydantic-settings
 httpx
 python-multipart
+faster-whisper
+numpy
+# CUDA 12 runtime libraries for faster-whisper/CTranslate2 GPU inference.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*

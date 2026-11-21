@@ -208,3 +208,4 @@ Accept the conditions at
 `https://huggingface.co/pyannote/speaker-diarization-community-1` before the
 first job. The number of speaker IDs is determined by the pipeline output; no
 speaker-count limit or `num_speakers` value is passed.
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000

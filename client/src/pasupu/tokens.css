@@ -1,0 +1,137 @@
+/*
+ * Pasupu — design tokens (framework-agnostic CSS custom properties).
+ * పసుపు yellow on కాటుక (kohl) black, with కుంకుమ red for danger.
+ *
+ * Light is the default. Dark follows the OS unless the page sets
+ * <html data-theme="light|dark">. Every colour is defined on bare :root first.
+ */
+
+:root {
+  /* Brand */
+  --pp-pasupu: #ffd600;          /* turmeric yellow: fills only, never text on light */
+  --pp-pasupu-hover: #ffe033;
+  --pp-pasupu-soft: #fff6c2;     /* marker tint, selected rows, notes */
+  --pp-on-pasupu: #111111;       /* text and icons on any pasupu fill */
+
+  /* Night: chrome that stays dark in every theme (nav bar, video frames, badges) */
+  --pp-night: #111111;
+  --pp-night-raised: #1f1f1c;
+  --pp-on-night: #f7f6f1;
+  --pp-on-night-muted: #a8a69f;
+
+  /* Neutrals, biased very slightly toward the yellow */
+  --pp-paper: #f7f6f1;           /* page background */
+  --pp-surface: #ffffff;         /* cards, inputs, menus */
+  --pp-sunken: #efede6;          /* wells, segmented tracks, quiet rows */
+  --pp-line: #e4e1d8;            /* hairlines, dividers, control borders on surface */
+  --pp-ink: #111111;             /* primary text */
+  --pp-ink-muted: #66645d;       /* secondary text: 5.6:1 on paper */
+
+  /* Status */
+  --pp-kumkum: #b3261e;          /* danger text and icons */
+  --pp-kumkum-soft: #fce9e7;
+  --pp-leaf: #1f7a3a;            /* success text and icons */
+  --pp-leaf-soft: #e5f3e9;
+
+  /* Focus: solid, at least 3:1 on every surface */
+  --pp-focus: #111111;
+
+  /* Unselected controls (switch track when off): 3:1 against surface and sunken */
+  --pp-control: #85817a;
+  --pp-knob: #ffffff;
+
+  /* Data: speaker / series colours (fills with ink text) */
+  --pp-series-1: #ffd600;
+  --pp-series-2: #7dd3fc;
+  --pp-series-3: #fca5a5;
+  --pp-series-4: #a7f3d0;
+  --pp-series-5: #c4b5fd;
+  --pp-series-6: #fdba74;
+
+  /* Elevation: ring + soft shadow instead of hard borders */
+  --pp-shadow-card: 0 0 0 1px rgba(17, 17, 17, 0.06), 0 1px 2px -1px rgba(17, 17, 17, 0.08), 0 4px 16px rgba(17, 17, 17, 0.05);
+  --pp-shadow-card-hover: 0 0 0 1px rgba(17, 17, 17, 0.1), 0 2px 4px -1px rgba(17, 17, 17, 0.08), 0 8px 24px rgba(17, 17, 17, 0.07);
+  --pp-shadow-pop: 0 0 0 1px rgba(17, 17, 17, 0.08), 0 12px 40px rgba(17, 17, 17, 0.18);
+
+  /* Space (4px base) */
+  --pp-space-1: 4px;
+  --pp-space-2: 8px;
+  --pp-space-3: 12px;
+  --pp-space-4: 16px;
+  --pp-space-5: 24px;
+  --pp-space-6: 32px;
+  --pp-space-7: 48px;
+
+  /* Radius */
+  --pp-radius-sm: 6px;           /* chips, inner pills of segmented controls */
+  --pp-radius-md: 10px;          /* buttons, fields */
+  --pp-radius-lg: 16px;          /* cards, dialogs, video frames */
+  --pp-radius-full: 999px;       /* status pills, switches, avatars */
+
+  /* Type */
+  --pp-font-sans: "Anek Latin", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --pp-font-telugu: "Anek Telugu", "Noto Sans Telugu", "Nirmala UI", sans-serif;
+  --pp-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  --pp-stretch-display: 112%;    /* Anek's width axis: wider for headings */
+
+  /* Motion */
+  --pp-ease-out: cubic-bezier(0.22, 1, 0.36, 1);      /* arriving */
+  --pp-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);   /* changing while visible */
+  --pp-ease-exit: cubic-bezier(0.4, 0, 1, 1);         /* leaving */
+  --pp-dur-press: 100ms;
+  --pp-dur-fast: 160ms;          /* hover, colour, icon swaps */
+  --pp-dur-base: 240ms;          /* toggles, segmented pills, progress */
+  --pp-dur-enter: 420ms;         /* panels and screens materializing */
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pp-pasupu-hover: #ffe24d;
+    --pp-pasupu-soft: #3a3200;
+    --pp-night: #0b0b0a;
+    --pp-night-raised: #1a1a17;
+    --pp-paper: #0f0f0d;
+    --pp-surface: #181815;
+    --pp-sunken: #22221e;
+    --pp-line: #34332d;
+    --pp-ink: #f2f0e8;
+    --pp-ink-muted: #a3a198;
+    --pp-kumkum: #ff8a80;
+    --pp-kumkum-soft: #3a1513;
+    --pp-leaf: #6fd08c;
+    --pp-leaf-soft: #12301b;
+    --pp-focus: #ffd600;
+    --pp-control: #75736a;
+    --pp-knob: #f2f0e8;
+    --pp-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --pp-shadow-card-hover: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 12px 32px rgba(0, 0, 0, 0.45);
+    --pp-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 16px 48px rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --pp-pasupu-hover: #ffe24d;
+  --pp-pasupu-soft: #3a3200;
+  --pp-night: #0b0b0a;
+  --pp-night-raised: #1a1a17;
+  --pp-paper: #0f0f0d;
+  --pp-surface: #181815;
+  --pp-sunken: #22221e;
+  --pp-line: #34332d;
+  --pp-ink: #f2f0e8;
+  --pp-ink-muted: #a3a198;
+  --pp-kumkum: #ff8a80;
+  --pp-kumkum-soft: #3a1513;
+  --pp-leaf: #6fd08c;
+  --pp-leaf-soft: #12301b;
+  --pp-focus: #ffd600;
+  --pp-control: #75736a;
+  --pp-knob: #f2f0e8;
+  --pp-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --pp-shadow-card-hover: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --pp-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 16px 48px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}

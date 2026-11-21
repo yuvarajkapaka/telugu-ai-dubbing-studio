@@ -1,5 +1,8 @@
 import asyncio
+import logging
 import tempfile
+import threading
+from contextlib import asynccontextmanager
 from uuid import uuid4
 from pathlib import Path
 
@@ -13,7 +16,6 @@ from .llm_service import LLMIntegrationError, LLMTranslationService
 from .indicf5_service import (
     INDICF5_SAMPLE_RATE,
     IndicF5Error,
-    IndicF5TTSService,
 )
 from .job_service import DubbingJobService
 from .media_service import MediaProcessingError
@@ -24,28 +26,50 @@ from .schemas import (
     TranslationResponse,
     DubbingJobResponse,
 )
-from .transcription_service import TranscriptionError, WhisperTranscriptionService
+from .transcription_service import TranscriptionError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 SUPPORTED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac"}
 SUPPORTED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
+
+# One instance of each model for the whole process: the standalone endpoints share
+# the job pipeline's Whisper model and IndicF5 worker instead of loading duplicates.
+dubbing_job_service = DubbingJobService(settings)
+transcription_service = dubbing_job_service.transcription_service
+indicf5_service = dubbing_job_service.tts_service
+
+
+def _startup_maintenance() -> None:
+    try:
+        dubbing_job_service.cleanup_old_jobs()
+    except Exception as exc:
+        logger.warning("Job retention cleanup failed: %s", exc)
+    if settings.preload_models_on_startup:
+        dubbing_job_service.warm_up()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    threading.Thread(target=_startup_maintenance, name="model-preload", daemon=True).start()
+    yield
+
 
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     description="Backend foundation for Telugu AI Dubbing Studio.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-transcription_service = WhisperTranscriptionService(settings)
-indicf5_service = IndicF5TTSService(settings)
-dubbing_job_service = DubbingJobService(settings)
 
 
 @app.get("/")
