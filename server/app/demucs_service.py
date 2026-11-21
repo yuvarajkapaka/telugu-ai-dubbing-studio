@@ -75,6 +75,17 @@ class DemucsWorker:
             self._request({"ping": True, "model": self.settings.demucs_model})
         logger.info("Demucs worker ready on %s.", self.device)
 
+    def release(self) -> None:
+        """Stop the worker process so its GPU memory goes back to the other stages."""
+        with self._lock:
+            process, self._process = self._process, None
+            if process is not None and process.poll() is None:
+                try:
+                    process.stdin.close()
+                    process.wait(timeout=10)
+                except Exception:
+                    process.kill()
+
     def separate(self, audio_path: Path, vocals: Path, accompaniment: Path) -> None:
         with self._lock:
             self._request(

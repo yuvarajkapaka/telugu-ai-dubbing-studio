@@ -31,10 +31,23 @@ class Settings(BaseSettings):
     llm_max_retries: int = 3
     llm_temperature: float = 0.3
 
+    # Upper bound on dialogue lines sent to the LLM in one request; longer videos are
+    # translated in chunks that carry a few neighbouring lines as read-only context.
+    llm_chunk_size: int = 40
+    llm_chunk_context_lines: int = 3
+
     # --- Hugging Face / CORS --------------------------------------------
     hf_token: str | None = None
     # Comma-separated list of browser origins allowed to call the API.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # --- Access control ------------------------------------------------
+    # Comma-separated API keys. Empty disables auth (local development only).
+    # Clients send `X-API-Key: <key>`; media links and event streams may use `?api_key=`.
+    api_keys: str = ""
+    # Requests per minute per client across the API, and new jobs per hour per client.
+    rate_limit_per_minute: int = 240
+    rate_limit_jobs_per_hour: int = 30
 
     # --- Transcription -------------------------------------------------
     transcription_max_upload_bytes: int = 25 * 1024 * 1024
@@ -59,8 +72,21 @@ class Settings(BaseSettings):
     # Flow-matching steps. 32 is IndicF5's default; 16 roughly halves inference
     # time with a small quality cost.
     indicf5_nfe_step: int = 16
+    # Optional fewer steps for short lines (seconds of slot <= indicf5_short_line_seconds).
+    # Unset keeps every line at indicf5_nfe_step.
+    indicf5_nfe_step_short: int | None = None
+    indicf5_short_line_seconds: float = 2.5
+    # "bf16" runs the DiT on tensor cores (~2.4x faster on an RTX 4050, durations and
+    # loudness match fp32); "fp32" is the reference. "fp16" produces noise: not offered.
+    indicf5_precision: str = "bf16"
     indicf5_max_upload_bytes: int = 25 * 1024 * 1024
     indicf5_output_dir: Path = SERVER_DIR / "generated_audio"
+
+    # Optional for small GPUs: with every model resident at once VRAM can fill up and
+    # Windows spills into shared memory. When on,
+    # Demucs, diarization and Whisper are unloaded after analysis, and IndicF5 before
+    # lip-sync, at the cost of reloading them (~20 s) on the next job. Not yet benchmarked.
+    gpu_release_idle_models: bool = False
 
     # --- Voice references ----------------------------------------------
     reference_min_seconds: float = 0.8
@@ -73,8 +99,17 @@ class Settings(BaseSettings):
     video_max_upload_bytes: int = 500 * 1024 * 1024
     # Keep per-attempt WAVs, Demucs stems and other intermediates after a job.
     job_keep_intermediates: bool = False
-    # Delete job folders older than this many days at startup (0 disables).
-    job_retention_days: int = 0
+    # Delete job folders older than this many days (checked at startup and every
+    # few hours). 0 keeps everything forever.
+    job_retention_days: int = 14
+    # A job that runs longer than this is stopped at its next checkpoint (0 disables).
+    job_max_runtime_seconds: int = 3 * 3600
+    # Pause after translation so the script can be reviewed and edited before voices
+    # are generated. The upload form can override this per job.
+    job_review_default: bool = False
+    # Saved voices reusable across jobs, and the user glossary of name spellings.
+    voice_library_dir: Path = SERVER_DIR / "voices"
+    glossary_path: Path = SERVER_DIR / "glossary.json"
     # Load the GPU models in the background when the server starts.
     preload_models_on_startup: bool = True
 
@@ -104,16 +139,35 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("groq_reasoning_effort", "transcription_compute_type", "indicf5_cache_dir", "demucs_cache_dir", mode="before")
+    @field_validator(
+        "groq_reasoning_effort",
+        "transcription_compute_type",
+        "indicf5_cache_dir",
+        "demucs_cache_dir",
+        "indicf5_nfe_step_short",
+        mode="before",
+    )
     @classmethod
     def _blank_is_none(cls, value):
         if isinstance(value, str) and not value.strip():
             return None
         return value
 
+    @field_validator("indicf5_precision")
+    @classmethod
+    def _known_precision(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"fp32", "bf16"}:
+            raise ValueError("indicf5_precision must be 'fp32' or 'bf16'")
+        return value
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def api_key_set(self) -> frozenset[str]:
+        return frozenset(key.strip() for key in self.api_keys.split(",") if key.strip())
 
 
 settings = Settings()

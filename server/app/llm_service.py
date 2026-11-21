@@ -23,7 +23,12 @@ def translation_instruction(target_language: str) -> str:
 def spoken_style_rules(target_language: str) -> str:
     """How the dub should sound. Shared by translation and shortening prompts."""
     if target_language.strip().lower() != "telugu":
-        return f"Use concise, natural conversational {target_language}."
+        return (
+            f"Use concise, natural conversational {target_language}, the way people speak it today. "
+            f"CRITICAL for the text-to-speech voice: write EVERYTHING in {target_language} script. "
+            "Transliterate English words and names by sound into that script, write numbers as "
+            "spoken words, and never output Latin letters or digits."
+        )
     return (
         "Write the way Telugu people actually speak today, not formal or textbook Telugu. "
         "Keep English words that Telugu speakers normally say in English: brand and product names, "
@@ -66,12 +71,19 @@ def batch_shorten_instruction(target_language: str) -> str:
     )
 
 
-def batch_script_fix_instruction() -> str:
+CONTEXT_RULE = (
+    "Lines under context_before / context_after are neighbouring dialogue shown only for "
+    "continuity: do NOT translate or return them."
+)
+NAME_SPELLINGS_RULE = "Write every name exactly as given in name_spellings."
+
+
+def batch_script_fix_instruction(target_language: str = "Telugu") -> str:
     return (
-        "Each item is spoken Telugu dialogue for a Telugu text-to-speech voice that can only read "
-        "Telugu script. Rewrite it so it contains no Latin letters and no digits: transliterate "
-        "every English word into Telugu letters by its English pronunciation, and write numbers as "
-        "spoken Telugu words. Change nothing else.\n"
+        f"Each item is spoken {target_language} dialogue for a {target_language} text-to-speech voice "
+        f"that can only read {target_language} script. Rewrite it so it contains no Latin letters and "
+        f"no digits: transliterate every English word into {target_language} letters by its English "
+        f"pronunciation, and write numbers as spoken {target_language} words. Change nothing else.\n"
         'Respond with a JSON object: {"translations": [{"id": <input id>, "translated_text": "<text>"}]} '
         "containing exactly one entry for every input id."
     )
@@ -149,12 +161,20 @@ class LLMTranslationService:
         settings: Settings,
         client_factory: Callable[..., httpx.AsyncClient] = httpx.AsyncClient,
         sleep: Callable[[float], Any] = asyncio.sleep,
+        user_glossary: list[dict[str, Any]] | None = None,
     ) -> None:
         self.settings = settings
         self.client_factory = client_factory
         self._sleep = sleep
         # Canonical Telugu spellings of names for this job, filled by review_dialogue().
         self.glossary: list[dict[str, Any]] = []
+        # Spellings the user fixed in the glossary editor ({"source", "target"} pairs).
+        # They win over anything the model proposes.
+        self.user_glossary: list[dict[str, Any]] = [
+            {"variants": [str(e["source"]).strip()], "telugu": str(e["target"]).strip(), "user": True}
+            for e in (user_glossary or [])
+            if str(e.get("source", "")).strip() and str(e.get("target", "")).strip()
+        ]
 
     # ------------------------------------------------------------------ public
 
@@ -184,16 +204,32 @@ class LLMTranslationService:
         if target_language.strip().lower() != "telugu":
             return drafts
         sources = {s["id"]: s.get("text", s.get("original_text", "")) for s in segments}
-        reviewed = await self.review_dialogue(sources, {d["id"]: d["translated_text"] for d in drafts})
+        drafts_by_id = {d["id"]: d["translated_text"] for d in drafts}
+        reviewed: dict[int, str] = {}
+        ids = list(drafts_by_id)
+        size = max(1, self.settings.llm_chunk_size)
+        # Chunks run in order so names settled early are spelled the same way later.
+        for start in range(0, len(ids), size):
+            chunk_ids = ids[start:start + size]
+            reviewed.update(
+                await self.review_dialogue(
+                    {key: sources.get(key, "") for key in chunk_ids},
+                    {key: drafts_by_id[key] for key in chunk_ids},
+                )
+            )
         return [{"id": d["id"], "translated_text": reviewed.get(d["id"], d["translated_text"])} for d in drafts]
 
     async def review_dialogue(self, sources: dict[int, str], drafts: dict[int, str]) -> dict[int, str]:
         """Proofread Telugu drafts; sets self.glossary. Falls back to the drafts on any failure."""
         payload = [{"id": key, "source": sources.get(key, ""), "draft": value} for key, value in drafts.items()]
+        request: dict[str, Any] = {"segments": payload}
+        known = self._name_spellings()
+        if known:
+            request["name_spellings"] = known
         try:
             raw = await self.complete(
-                review_instruction(),
-                json.dumps({"segments": payload}, ensure_ascii=False),
+                review_instruction() + (f"\n{NAME_SPELLINGS_RULE}" if known else ""),
+                json.dumps(request, ensure_ascii=False),
                 json_mode=True,
                 temperature=0.0,
             )
@@ -206,11 +242,14 @@ class LLMTranslationService:
             return dict(drafts)
 
         glossary = data.get("glossary") if isinstance(data, dict) else None
-        self.glossary = [
+        new_terms = [
             term for term in (glossary or [])
             if isinstance(term, dict) and isinstance(term.get("telugu"), str) and term["telugu"].strip()
             and not needs_script_fix(term["telugu"])
         ]
+        # Keep names settled by earlier chunks; add the ones this chunk introduced.
+        seen = {term["telugu"] for term in self.glossary}
+        self.glossary = [*self.glossary, *(term for term in new_terms if term["telugu"] not in seen)]
         fixed = self._parse_batch_json(json.dumps(data, ensure_ascii=False))
         result: dict[int, str] = {}
         for key, draft in drafts.items():
@@ -222,7 +261,25 @@ class LLMTranslationService:
         return result
 
     def enforce_glossary(self, text: str) -> str:
-        return apply_glossary(text, self.glossary) if self.glossary else text
+        terms = self._all_terms()
+        return apply_glossary(text, terms) if terms else text
+
+    def _all_terms(self) -> list[dict[str, Any]]:
+        """User glossary first, so its spelling wins when both name the same word."""
+        user_targets = {term["telugu"] for term in self.user_glossary}
+        user_sources = {v.lower() for term in self.user_glossary for v in term["variants"]}
+        model_terms = [
+            term for term in self.glossary
+            if term["telugu"] not in user_targets
+            and not any(str(v).lower() in user_sources for v in (term.get("variants") or []))
+        ]
+        return [*self.user_glossary, *model_terms]
+
+    def _name_spellings(self) -> list[dict[str, str]]:
+        return [
+            {"name": str((term.get("variants") or [""])[0]), "spelling": term["telugu"]}
+            for term in self._all_terms()
+        ]
 
     @staticmethod
     def _strip_json_wrappers(text: str) -> str:
@@ -238,10 +295,44 @@ class LLMTranslationService:
         segments: list[dict[str, Any]],
         target_language: str = "Telugu",
     ) -> list[dict[str, Any]]:
-        """Translate all segments in one context-aware structured request."""
+        """Translate segments in context-aware structured requests of llm_chunk_size lines."""
         if not segments:
             return []
 
+        size = max(1, self.settings.llm_chunk_size)
+        context = max(0, self.settings.llm_chunk_context_lines)
+        parsed: dict[int, str] = {}
+        for start in range(0, len(segments), size):
+            chunk = segments[start:start + size]
+            before = segments[max(0, start - context):start]
+            after = segments[start + size:start + size + context]
+            chunk_ids = {s["id"] for s in chunk}
+            answer = await self._translate_chunk(chunk, before, after, target_language)
+            parsed.update({key: value for key, value in answer.items() if key in chunk_ids})
+
+        results: list[dict[str, Any]] = []
+        for seg in segments:
+            seg_id = seg["id"]
+            text = parsed.get(seg_id, "").strip()
+            if not text:
+                logger.info("Translating segment %s individually as fallback", seg_id)
+                single_prompt = (
+                    f"Translate into natural conversational {target_language}.\n"
+                    f"Dialogue: {seg.get('text', seg.get('original_text', ''))}\n"
+                    f"Available speech window: {float(seg.get('slot_duration', 5.0)):.1f}s. "
+                    f"Target ~{seg.get('target_words', 10)} words. Output ONLY the translation."
+                )
+                text = await self.translate(single_prompt, target_language)
+            results.append({"id": seg_id, "translated_text": self.enforce_glossary(text)})
+        return results
+
+    async def _translate_chunk(
+        self,
+        segments: list[dict[str, Any]],
+        before: list[dict[str, Any]],
+        after: list[dict[str, Any]],
+        target_language: str,
+    ) -> dict[int, str]:
         items_for_prompt = []
         for s in segments:
             item: dict[str, Any] = {
@@ -258,26 +349,26 @@ class LLMTranslationService:
                 item["translation_hint"] = s["translation_hint"]
             items_for_prompt.append(item)
 
-        parsed = await self._structured_call(
-            batch_translation_instruction(target_language),
-            json.dumps({"segments": items_for_prompt}, ensure_ascii=False),
-        )
+        request: dict[str, Any] = {"segments": items_for_prompt}
+        system = batch_translation_instruction(target_language)
 
-        results: list[dict[str, Any]] = []
-        for seg in segments:
-            seg_id = seg["id"]
-            text = parsed.get(seg_id, "").strip()
-            if not text:
-                logger.info("Translating segment %s individually as fallback", seg_id)
-                single_prompt = (
-                    f"Translate into natural conversational {target_language}.\n"
-                    f"Dialogue: {seg.get('text', seg.get('original_text', ''))}\n"
-                    f"Available speech window: {float(seg.get('slot_duration', 5.0)):.1f}s. "
-                    f"Target ~{seg.get('target_words', 10)} words. Output ONLY the translation."
-                )
-                text = await self.translate(single_prompt, target_language)
-            results.append({"id": seg_id, "translated_text": text})
-        return results
+        def context_lines(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [
+                {"speaker_id": s.get("speaker_id", "speaker-1"), "text": s.get("text", s.get("original_text", ""))}
+                for s in items
+            ]
+
+        if before or after:
+            system += f"\n{CONTEXT_RULE}"
+            if before:
+                request["context_before"] = context_lines(before)
+            if after:
+                request["context_after"] = context_lines(after)
+        spellings = self._name_spellings()
+        if spellings:
+            system += f"\n{NAME_SPELLINGS_RULE}"
+            request["name_spellings"] = spellings
+        return await self._structured_call(system, json.dumps(request, ensure_ascii=False))
 
     async def shorten_batch(
         self,
@@ -302,18 +393,16 @@ class LLMTranslationService:
             for item in items
         ]
         request: dict[str, Any] = {"segments": payload}
-        if self.glossary:
-            request["name_spellings"] = [
-                {"name": (t.get("variants") or [""])[0], "telugu": t["telugu"]} for t in self.glossary
-            ]
+        spellings = self._name_spellings()
+        if spellings:
+            request["name_spellings"] = spellings
         parsed = await self._structured_call(
-            batch_shorten_instruction(target_language)
-            + ("\nWrite every name exactly as given in name_spellings." if self.glossary else ""),
+            batch_shorten_instruction(target_language) + (f"\n{NAME_SPELLINGS_RULE}" if spellings else ""),
             json.dumps(request, ensure_ascii=False),
         )
         return {key: self.enforce_glossary(value) for key, value in parsed.items() if value.strip()}
 
-    async def fix_script_batch(self, items: dict[int, str]) -> dict[int, str]:
+    async def fix_script_batch(self, items: dict[int, str], target_language: str = "Telugu") -> dict[int, str]:
         """Transliterate leftover Latin words and digits into Telugu script.
 
         Returns updated text for the ids that came back clean; others are omitted.
@@ -322,7 +411,7 @@ class LLMTranslationService:
             return {}
         payload = [{"id": key, "text": value} for key, value in items.items()]
         parsed = await self._structured_call(
-            batch_script_fix_instruction(),
+            batch_script_fix_instruction(target_language),
             json.dumps({"segments": payload}, ensure_ascii=False),
         )
         return {key: value for key, value in parsed.items() if value.strip()}

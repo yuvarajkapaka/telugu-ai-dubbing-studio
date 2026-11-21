@@ -29,8 +29,11 @@ class DubbingEndpointTests(unittest.TestCase):
         transcription_service = Mock()
         transcription_service.transcribe.return_value = self.transcription
         translation_service = Mock()
-        translation_service.translate = AsyncMock(
-            side_effect=["నమస్కారం.", "ఎలా ఉన్నావు?"]
+        translation_service.translate_batch = AsyncMock(
+            return_value=[
+                {"id": 0, "translated_text": "నమస్కారం."},
+                {"id": 1, "translated_text": "ఎలా ఉన్నావు?"},
+            ]
         )
         return transcription_service, translation_service
 
@@ -71,10 +74,11 @@ class DubbingEndpointTests(unittest.TestCase):
                 ],
             },
         )
-        self.assertEqual(
-            [call.args for call in translation_service.translate.await_args_list],
-            [("Hello.", "Telugu"), ("How are you?", "Telugu")],
-        )
+        # The whole transcript goes to the LLM in one context-aware batch.
+        translation_service.translate_batch.assert_awaited_once()
+        inputs, language = translation_service.translate_batch.await_args.args
+        self.assertEqual(language, "Telugu")
+        self.assertEqual([item["text"] for item in inputs], ["Hello.", "How are you?"])
 
     def test_target_language_defaults_to_telugu(self):
         transcription_service, translation_service = self._services()
@@ -127,7 +131,7 @@ class DubbingEndpointTests(unittest.TestCase):
         transcription_service = Mock()
         transcription_service.transcribe.return_value = self.transcription
         translation_service = Mock()
-        translation_service.translate = AsyncMock(
+        translation_service.translate_batch = AsyncMock(
             side_effect=LLMIntegrationError("provider secret details", 502)
         )
         with (
@@ -178,7 +182,9 @@ class DubbingEndpointTests(unittest.TestCase):
         transcription_service = Mock()
         transcription_service.transcribe.side_effect = transcribe
         translation_service = Mock()
-        translation_service.translate = AsyncMock(return_value="తెలుగు")
+        translation_service.translate_batch = AsyncMock(
+            return_value=[{"id": 0, "translated_text": "తెలుగు"}, {"id": 1, "translated_text": "తెలుగు"}]
+        )
         with (
             patch("app.main.transcription_service", transcription_service),
             patch(
@@ -205,7 +211,7 @@ class DubbingEndpointTests(unittest.TestCase):
         transcription_service = Mock()
         transcription_service.transcribe.side_effect = transcribe
         translation_service = Mock()
-        translation_service.translate = AsyncMock(
+        translation_service.translate_batch = AsyncMock(
             side_effect=LLMIntegrationError("provider failure", 502)
         )
         with (

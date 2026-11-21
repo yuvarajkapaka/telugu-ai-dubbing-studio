@@ -5,6 +5,8 @@ import subprocess
 import wave
 from pathlib import Path
 
+import numpy as np
+
 
 class MediaProcessingError(Exception):
     pass
@@ -103,6 +105,58 @@ def _atempo_filters(speed: float) -> list[str]:
     return filters
 
 
+def mix_tracks(first: Path, second: Path, output_path: Path) -> None:
+    """Sum two audio files at unity gain (no amix normalisation)."""
+    _run([
+        "ffmpeg", "-y", "-i", str(first), "-i", str(second),
+        "-filter_complex", "amix=inputs=2:duration=longest:normalize=0",
+        "-c:a", "pcm_s16le", str(output_path),
+    ])
+
+
+def extract_mono_16k(media_path: Path, output_path: Path) -> None:
+    """16 kHz mono WAV, the input format Wav2Lip's audio encoder expects."""
+    _run(["ffmpeg", "-y", "-i", str(media_path), "-vn", "-ac", "1", "-ar", "16000", str(output_path)])
+
+
+def assemble_dialogue_track(segment_audio_paths: list[tuple[Path, float]], output_path: Path) -> bool:
+    """Place every line on one timeline in a single WAV.
+
+    Passing hundreds of clips as separate FFmpeg inputs overflows the Windows
+    command line on long videos. Returns False (caller falls back to per-clip
+    inputs) when the clips are not all PCM16 mono at one sample rate.
+    """
+    clips: list[tuple[np.ndarray, int]] = []
+    rate: int | None = None
+    try:
+        for path, start in segment_audio_paths:
+            with wave.open(str(path), "rb") as wf:
+                if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+                    return False
+                if rate is None:
+                    rate = wf.getframerate()
+                elif wf.getframerate() != rate:
+                    return False
+                samples = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+            clips.append((samples.astype(np.float32), max(0, round(start * rate))))
+    except (wave.Error, EOFError, OSError):
+        return False
+    if rate is None:
+        return False
+    length = max((offset + len(samples) for samples, offset in clips), default=0)
+    track = np.zeros(length, dtype=np.float32)
+    for samples, offset in clips:
+        track[offset:offset + len(samples)] += samples
+    pcm = np.clip(track, -32768, 32767).astype(np.int16)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(output_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm.tobytes())
+    return True
+
+
 def render_dubbed_video(
     video_path: Path,
     segment_audio_paths: list[tuple[Path, float]],
@@ -112,6 +166,10 @@ def render_dubbed_video(
 ) -> None:
     if not segment_audio_paths:
         raise MediaProcessingError("No generated dialogue audio was available.")
+    if len(segment_audio_paths) > 1:
+        dialogue_track = Path(output_path).with_name(Path(output_path).stem + "-dialogue.wav")
+        if assemble_dialogue_track(segment_audio_paths, dialogue_track):
+            segment_audio_paths = [(dialogue_track, 0.0)]
     command = ["ffmpeg", "-y", "-i", str(video_path)]
     if accompaniment_path is not None:
         command.extend(["-i", str(accompaniment_path)])

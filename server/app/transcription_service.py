@@ -171,6 +171,14 @@ class WhisperTranscriptionService:
             logger.info("Whisper '%s' loaded on %s.", self.settings.transcription_model, device)
             return self._model
 
+    def release(self) -> None:
+        """Drop the Whisper model; CTranslate2 frees its GPU memory with it."""
+        with self._model_lock:
+            self._model = None
+        import gc
+
+        gc.collect()
+
     def warm_up(self) -> None:
         self._get_model()
 

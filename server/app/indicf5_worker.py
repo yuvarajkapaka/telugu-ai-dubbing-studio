@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import time
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +54,49 @@ def _set_nfe_step(model: object, nfe_step: int) -> None:
     module.infer_process = functools.partial(utils_infer.infer_process, nfe_step=nfe_step)
 
 
+def _cache_reference_preprocessing(model: object) -> None:
+    """Memoize F5's reference clean-up (pydub silence splitting + a temp WAV).
+
+    IndicF5 re-runs it on every call although a job reuses one reference per
+    speaker; caching it also stops one temp file leaking per synthesized line.
+    """
+    module = sys.modules[type(model).__module__]
+    original = getattr(module, "_original_preprocess_ref_audio_text", None) or module.preprocess_ref_audio_text
+    module._original_preprocess_ref_audio_text = original
+
+    @functools.lru_cache(maxsize=64)
+    def cached(path: str, mtime_ns: int, size: int, ref_text: str) -> tuple[str, str]:
+        return original(path, ref_text, show_info=lambda *_: None)
+
+    def preprocess(ref_audio_orig, ref_text, *args, **kwargs):
+        try:
+            stat = os.stat(ref_audio_orig)
+        except OSError:
+            return original(ref_audio_orig, ref_text, *args, **kwargs)
+        return cached(str(ref_audio_orig), stat.st_mtime_ns, stat.st_size, ref_text)
+
+    module.preprocess_ref_audio_text = preprocess
+    module._cached_preprocess = preprocess
+
+
+def _keep_vocoder_fp32(model: object) -> None:
+    """Under half-precision autocast only the DiT should drop to bf16/fp16.
+
+    Vocos' ISTFT head degrades in half precision (ComplexHalf), so decode runs in fp32.
+    """
+    vocoder = getattr(model, "vocoder", None)
+    if vocoder is None or getattr(vocoder, "_fp32_decode", False):
+        return
+    original = vocoder.decode
+
+    def decode(mel, *args, **kwargs):
+        with torch.autocast("cuda", enabled=False):
+            return original(mel.float(), *args, **kwargs)
+
+    vocoder.decode = decode
+    vocoder._fp32_decode = True
+
+
 def main() -> None:
     model = None
     model_args: tuple[str, str | None, str, bool] | None = None
@@ -87,6 +130,8 @@ def main() -> None:
                     model = loaded_model
                 model_args = requested_args
                 patched_steps = None
+                _cache_reference_preprocessing(model)
+                _keep_vocoder_fp32(model)
                 init_time_s = round(time.perf_counter() - t_init, 3)
 
             nfe_step = int(request.get("nfe_step") or 32)
@@ -104,8 +149,17 @@ def main() -> None:
             if hasattr(model, "config"):
                 model.config.speed = speed
 
+            # Half precision runs the DiT on tensor cores; fp32 stays the default.
+            precision = str(request.get("precision") or "fp32").lower()
+            autocast_dtype = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(precision)
+            autocast = (
+                torch.autocast("cuda", dtype=autocast_dtype)
+                if autocast_dtype is not None and device == "cuda"
+                else nullcontext()
+            )
+
             t_infer = time.perf_counter()
-            with torch.inference_mode(), redirect_stdout(sys.stderr):
+            with torch.inference_mode(), autocast, redirect_stdout(sys.stderr):
                 audio = model(
                     request["text"].strip(),
                     ref_audio_path=request["reference_audio_path"],

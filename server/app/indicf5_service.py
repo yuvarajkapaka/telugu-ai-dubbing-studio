@@ -49,6 +49,7 @@ class IndicF5TTSService:
         output_path: Path,
         target_duration: float | None = None,
         speed: float | None = None,
+        nfe_step: int | None = None,
     ) -> Path:
         self._validate_inputs(text, reference_audio_path, reference_transcript)
         model = self._get_model()
@@ -71,6 +72,7 @@ class IndicF5TTSService:
                         reference_transcript,
                         output_path,
                         speed=speed,
+                        nfe_step=nfe_step,
                     )
                     self.last_metrics = worker_res
                 else:
@@ -199,7 +201,19 @@ class IndicF5TTSService:
             "revision": self.settings.indicf5_revision,
             "local_files_only": self.settings.indicf5_local_files_only,
             "nfe_step": self.settings.indicf5_nfe_step,
+            "precision": self.settings.indicf5_precision,
         }
+
+    def steps_for_slot(self, slot_seconds: float | None) -> int:
+        """Flow-matching steps for a line: optionally fewer for short lines."""
+        short = self.settings.indicf5_nfe_step_short
+        if short and slot_seconds is not None and slot_seconds <= self.settings.indicf5_short_line_seconds:
+            return int(short)
+        return int(self.settings.indicf5_nfe_step)
+
+    @property
+    def worker_alive(self) -> bool:
+        return self._model is not None or (self._worker is not None and self._worker.poll() is None)
 
     def _run_worker(
         self,
@@ -208,6 +222,7 @@ class IndicF5TTSService:
         reference_transcript: str,
         output_path: Path,
         speed: float = 1.0,
+        nfe_step: int | None = None,
     ) -> dict[str, Any]:
         request = {
             "text": text,
@@ -217,7 +232,12 @@ class IndicF5TTSService:
             "speed": speed,
             **self._model_request_fields(),
         }
-        return self._send_worker_request(request)
+        if nfe_step:
+            request["nfe_step"] = int(nfe_step)
+        response = self._send_worker_request(request)
+        response.setdefault("nfe_step", request["nfe_step"])
+        response.setdefault("precision", request["precision"])
+        return response
 
     def _ensure_worker(self) -> subprocess.Popen[str]:
         if self._worker is None or self._worker.poll() is not None:

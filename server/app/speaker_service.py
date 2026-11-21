@@ -106,6 +106,17 @@ class SpeakerDiarizationService:
         self.device = response.get("device")
         logger.info("Diarization worker ready on %s.", self.device)
 
+    def release(self) -> None:
+        """Stop the worker process so its GPU memory goes back to the other stages."""
+        with self._lock:
+            process, self._worker = self._worker, None
+            if process is not None and process.poll() is None:
+                try:
+                    process.stdin.close()
+                    process.wait(timeout=10)
+                except Exception:
+                    process.kill()
+
     def _require_ready(self) -> str:
         if not self.settings.diarization_python_executable.is_file():
             raise SpeakerReferenceError(
