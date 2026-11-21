@@ -12,3 +12,8 @@ fsspec==2024.12.0
 dill==0.3.8
 multiprocess==0.70.16
 git+https://github.com/ai4bharat/IndicF5.git
+# Visual lip-sync worker (runs in this same environment)
+opencv-python-headless==4.9.0.80
+onnxruntime-gpu==1.22.0
+librosa==0.11.0
+scipy==1.15.3

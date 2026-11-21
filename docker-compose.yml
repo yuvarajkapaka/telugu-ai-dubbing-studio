@@ -1,0 +1,42 @@
+# GPU deployment of the studio: API + static UI.
+#
+#   cp .env.example server/.env        # fill in GROQ_API_KEY, HF_TOKEN, API_KEYS, CORS_ORIGINS
+#   docker compose run --rm api /opt/venvs/indicf5/bin/python scripts/download_models.py
+#   docker compose up --build -d
+#
+# Needs the NVIDIA Container Toolkit. Put the Wav2Lip / YuNet / GPEN files in
+# server/models/wav2lip/ (they are mounted read-only) to enable lip-sync.
+services:
+  api:
+    build: ./server
+    env_file: ./server/.env
+    environment:
+      # Browsers load the UI from the web service below.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+    volumes:
+      - dub-data:/data
+      - ./server/models:/app/models:ro
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./client
+      args:
+        VITE_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  dub-data:

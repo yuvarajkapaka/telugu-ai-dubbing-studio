@@ -1,14 +1,30 @@
 # Telugu AI Dubbing Studio
 
-React/Vite frontend and FastAPI backend for Telugu AI dubbing workflows.
-Transcription and per-segment translation are available through backend
-endpoints. Voice generation, authentication, persistence, and full media
-orchestration remain out of scope for this phase.
+React/Vite frontend and FastAPI backend that dub a video into Telugu (or any of
+IndicF5's 11 Indian languages), re-voicing every speaker in their own voice and
+keeping the background music.
+
+What the studio does:
+
+- **Pipeline**: Demucs separation → Whisper transcription + pyannote diarization →
+  LLM translation sized to each line's time slot → IndicF5 voice cloning → mix,
+  with optional Wav2Lip lip-sync.
+- **Review before voicing** (optional): the job pauses after translation so you
+  can edit lines, move lines between speakers and pick saved voices.
+- **Fix single lines later**: edit a line of a finished video and re-voice only
+  that line; the video is re-mixed without redoing the rest.
+- **Library**: a glossary of names the translator must spell your way, and voices
+  saved from earlier videos.
+- **Exports**: MP4, plus SRT/WebVTT subtitles for the dubbed or original language.
+- **Operations**: live progress over server-sent events, cancel, a per-job time
+  limit, job history that survives restarts, API keys and rate limiting.
 
 ## Prerequisites
 
 - Node.js 20+
-- Python 3.11+
+- Python 3.12 (API) and Python 3.10 (the three model environments)
+- FFmpeg on `PATH`
+- An NVIDIA GPU (developed on a 6 GB RTX 4050)
 
 ## Frontend
 
@@ -27,6 +43,17 @@ cd client
 npm run build
 ```
 
+Checks (also run in CI):
+
+```powershell
+npm run lint        # ESLint
+npm test            # Vitest unit tests
+npm run test:e2e    # Playwright smoke test of the whole flow against a mocked API
+```
+
+Set `VITE_API_URL` at build time when the API runs elsewhere. If the server
+has `API_KEYS` set, enter a key under **Library → Server access**.
+
 ## Backend
 
 Create and activate a virtual environment, then install the backend
@@ -40,9 +67,8 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The API runs at `http://localhost:8000`. The available endpoints are `GET /`,
-`GET /api/health`, `POST /api/translation/translate`, and
-`POST /api/transcription/transcribe`.
+The API runs at `http://localhost:8000`; interactive docs are at `/docs`.
+Run the backend tests with `python -m pytest` from `server/`.
 
 ## IndicF5 speech sample
 
@@ -67,8 +93,15 @@ server\.venv-indicf5\Scripts\python.exe -m pip install -r server\requirements-in
 ```
 
 The existing `server\.venv` is not used for IndicF5 and is not modified.
-Model weights are read from the configured Hugging Face cache; they are not
-downloaded by the application automatically.
+The worker loads weights offline from the Hugging Face cache, so download them
+once first:
+
+```powershell
+server\.venv-indicf5\Scripts\python.exe server\scripts\download_models.py
+```
+
+TTS runs in bf16 by default (`INDICF5_PRECISION`), about 2.4x faster than fp32
+on an RTX 4050 with matching durations and loudness. Set it to `fp32` to compare.
 
 To transcribe an audio file through the backend:
 
@@ -78,8 +111,8 @@ curl.exe -X POST http://localhost:8000/api/transcription/transcribe `
 ```
 
 The transcription endpoint accepts WAV, MP3, M4A, and FLAC uploads. It uses
-Faster-Whisper's `small` model on CPU with `int8` computation and removes the
-temporary upload after processing.
+Faster-Whisper `medium` (CUDA float16 when available, CPU int8 otherwise) and
+removes the temporary upload after processing.
 
 To transcribe and translate each segment in one request:
 
@@ -141,17 +174,36 @@ curl.exe -X POST http://localhost:8000/api/dubbing/jobs `
   -F "original_audio_level=0.15"
 ```
 
-The response contains a `job_id`. Poll it until `status` is `completed` or
-`failed`:
+Optional form fields: `target_language` (default `Telugu`; see
+`GET /api/languages`), `enable_visual_lipsync`, and `review_before_voicing`.
+
+The response contains a `job_id`. Follow it with server-sent events
+(`GET /api/dubbing/jobs/<job_id>/events`) or by polling, until `status` is
+`completed`, `failed`, `cancelled` or `awaiting_review`:
 
 ```powershell
 curl.exe http://localhost:8000/api/dubbing/jobs/<job_id>
 curl.exe http://localhost:8000/api/dubbing/jobs/<job_id>/download --output dubbed.mp4
+curl.exe "http://localhost:8000/api/dubbing/jobs/<job_id>/subtitles?format=srt" --output dubbed.srt
 ```
 
-Jobs run in a local in-memory queue with one worker so the single GPU is not
-overloaded. Job metadata is lost when the backend process stops. Uploaded
-videos and generated files remain under `server/jobs/` and are not overwritten.
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/dubbing/jobs` | Job history, newest first |
+| `POST /api/dubbing/jobs/<id>/cancel` | Stop a queued or running job |
+| `PATCH /api/dubbing/jobs/<id>/segments` | Edit lines' text or speaker (review or finished) |
+| `PUT /api/dubbing/jobs/<id>/voices` | Use a saved voice for a speaker |
+| `POST /api/dubbing/jobs/<id>/approve` | Generate voices after review |
+| `POST /api/dubbing/jobs/<id>/regenerate` | Re-voice edited lines and re-mix |
+| `DELETE /api/dubbing/jobs/<id>` | Delete a finished job and its files |
+| `GET/POST/DELETE /api/voices` | Saved voice library |
+| `GET/PUT /api/glossary` | Name spellings the translator must use |
+| `GET /api/health`, `/api/health/ready` | Dependency checks; readiness returns 503 until a job can run |
+
+Jobs run one at a time on an in-process queue so the single GPU is not
+overloaded. Job state is saved in each job's `job.json`, so history survives
+restarts (a job that was mid-run is marked failed). Files live under
+`server/jobs/` and are deleted after `JOB_RETENTION_DAYS` (default 14).
 
 The IndicF5 and speaker-diarization workers stay warm between jobs by default
 to avoid reloading their models. Set `INDICF5_KEEP_WORKER_WARM=false` in
@@ -208,4 +260,30 @@ Accept the conditions at
 `https://huggingface.co/pyannote/speaker-diarization-community-1` before the
 first job. The number of speaker IDs is determined by the pipeline output; no
 speaker-count limit or `num_speakers` value is passed.
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+
+## Security
+
+Before exposing the API beyond localhost, set `API_KEYS` (comma-separated) in
+`server/.env` and `CORS_ORIGINS` to your frontend's URL. Clients send
+`X-API-Key`; media links and event streams carry `?api_key=` because browsers
+cannot add headers to them. `RATE_LIMIT_PER_MINUTE` and
+`RATE_LIMIT_JOBS_PER_HOUR` limit each client. Limits are kept in memory, so run
+a single API process.
+
+## Docker deployment
+
+`docker-compose.yml` builds a GPU API image (four isolated Python environments)
+and an nginx image for the UI. It needs the NVIDIA Container Toolkit and a
+driver that supports CUDA 13.
+
+```bash
+cp .env.example server/.env   # set GROQ_API_KEY, HF_TOKEN, API_KEYS, CORS_ORIGINS
+docker compose run --rm api /opt/venvs/indicf5/bin/python scripts/download_models.py
+PUBLIC_API_URL=https://api.example.com docker compose up --build -d
+```
+
+Jobs, saved voices, the glossary and model caches live in the `dub-data`
+volume. Lip-sync models are mounted from `server/models/`.
+
+Helper scripts (`test_whisper.py`, `benchmark_whisper_gpu.py`,
+`download_models.py`) are in `server/scripts/`.
