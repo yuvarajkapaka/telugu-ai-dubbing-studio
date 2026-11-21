@@ -32,10 +32,14 @@ export default function Hero({ animate = true }) {
         AI video dubbing
       </motion.p>
       <h1 className="text-3xl font-extrabold sm:text-[2.75rem]">
+        {/* Real spaces between the animated words, so screen readers and copy-paste
+            get "Any video, now in" rather than "Anyvideo,nowin". */}
         {words.map((word) => (
-          <motion.span key={word} variants={rise} className="mr-[0.25em] inline-block">
-            {word}
-          </motion.span>
+          <span key={word}>
+            <motion.span variants={rise} className="inline-block">
+              {word}
+            </motion.span>{" "}
+          </span>
         ))}
         <MarkerReveal>తెలుగు</MarkerReveal>
       </h1>

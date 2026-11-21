@@ -77,3 +77,7 @@ desktop.ini
 
 # Presentations and other local documents
 *.pptx
+
+# Playwright
+client/playwright-report/
+client/test-results/

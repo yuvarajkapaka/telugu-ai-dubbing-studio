@@ -1,9 +1,9 @@
 import { Check } from "lucide-react";
 
-const STEPS = ["Add video", "Dubbing", "Ready"];
+const DEFAULT_STEPS = ["Add video", "Dubbing", "Ready"];
 
-/** currentStep: 1 = choosing a video, 2 = dubbing, 3 = done. */
-export default function WorkflowStepper({ currentStep }) {
+/** currentStep is 1-based into `steps` (default: add video, dubbing, ready). */
+export default function WorkflowStepper({ currentStep, steps: STEPS = DEFAULT_STEPS }) {
   return (
     <ol className="flex items-center gap-2 text-sm" aria-label="Progress">
       {STEPS.map((label, index) => {

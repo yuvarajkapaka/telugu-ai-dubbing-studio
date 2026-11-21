@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Check, ChevronDown, LoaderCircle, RefreshCw } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronDown, LoaderCircle, RefreshCw, X } from "lucide-react";
 import {
   currentStepIndex,
   estimateRemaining,
@@ -67,7 +67,7 @@ function LiveLines({ segments, voicedCount }) {
   if (!segments?.length) return null;
   return (
     <motion.div {...materialize} className="space-y-2">
-      <p className="pp-eyebrow">Telugu lines</p>
+      <p className="pp-eyebrow">Translated lines</p>
       <ul className="pp-scroll max-h-64 space-y-1.5 overflow-y-auto pr-1">
         {segments.map((segment, index) => {
           const voiced = index < voicedCount;
@@ -105,7 +105,7 @@ function LiveLines({ segments, voicedCount }) {
   );
 }
 
-export default function PipelineTracker({ job, error, onRetry }) {
+export default function PipelineTracker({ job, error, onRetry, onCancel, cancelling }) {
   const isRunning = job?.status === "running" || job?.status === "queued";
   const elapsed = useElapsed(isRunning);
   if (!job) return null;
@@ -116,7 +116,30 @@ export default function PipelineTracker({ job, error, onRetry }) {
   const speech = speechProgress(job.stage);
   const remaining = estimateRemaining(job);
   const speakIndex = steps.findIndex((s) => s.id === "speak");
+  const stopping = cancelling || /^cancelling/i.test(job.stage || "");
   const voicedCount = speech ? speech.current - 1 : activeIndex > speakIndex ? job.segments?.length ?? 0 : 0;
+
+  if (job.status === "cancelled") {
+    return (
+      <motion.div {...materialize} className="pp-card space-y-4 p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sunken text-ink-muted">
+            <Ban size={18} />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-lg font-bold">Dubbing cancelled</h2>
+            <p className="text-sm text-ink-muted">The job was stopped. Nothing else will be generated for it.</p>
+          </div>
+        </div>
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="pp-btn pp-btn-night">
+            <RefreshCw size={15} />
+            Start again
+          </button>
+        )}
+      </motion.div>
+    );
+  }
 
   if (isFailed) {
     return (
@@ -151,9 +174,13 @@ export default function PipelineTracker({ job, error, onRetry }) {
     <div className="pp-card space-y-5 p-5 sm:p-6">
       <div className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h2 className="text-lg font-bold">Dubbing your video</h2>
+          <h2 className="text-lg font-bold">
+            {/regenerat/i.test(job.stage || "") ? "Re-voicing your edits" : "Dubbing your video"}
+          </h2>
           <p className="pp-num text-sm text-ink-muted">
-            {formatDuration(elapsed)} elapsed
+            {job.status === "queued" && job.queue_position > 1
+              ? `Waiting · ${job.queue_position - 1} ${job.queue_position === 2 ? "video" : "videos"} ahead`
+              : `${formatDuration(elapsed)} elapsed`}
             {remaining != null && <span className="text-ink"> · ~{formatDuration(remaining)} left</span>}
           </p>
         </div>
@@ -185,6 +212,13 @@ export default function PipelineTracker({ job, error, onRetry }) {
       <LiveLines segments={job.segments} voicedCount={voicedCount} />
 
       <Notes warnings={job.warnings} />
+
+      {onCancel && (
+        <button type="button" onClick={onCancel} disabled={stopping} className="pp-btn pp-btn-secondary pp-btn-sm">
+          {stopping ? <LoaderCircle size={14} className="animate-spin" /> : <X size={14} />}
+          {stopping ? "Stopping after this step" : "Cancel"}
+        </button>
+      )}
     </div>
   );
 }

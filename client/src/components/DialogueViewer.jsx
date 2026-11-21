@@ -1,21 +1,24 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Play, Search } from "lucide-react";
+import { Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, Search, Volume2, X } from "lucide-react";
 import { iconSwap } from "../pasupu/motion";
-import { formatClock, speakerColor, speakerName } from "../lib/pipeline";
+import { mediaUrl } from "../lib/api";
+import { formatClock, languageCode, speakerColor, speakerName } from "../lib/pipeline";
 
 const LANGUAGE_NAMES = { en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu", es: "Spanish", fr: "French", ja: "Japanese" };
 
 function TimingNotes({ segment }) {
   const notes = [];
-  if (segment.pre_shortened || segment.translation_retries > 0) notes.push("Shortened to fit");
+  if (segment.needs_regeneration) notes.push("Not voiced yet");
+  if (segment.edited) notes.push("Edited");
+  if (!segment.edited && (segment.pre_shortened || segment.translation_retries > 0)) notes.push("Shortened to fit");
   if (segment.time_stretched) notes.push("Slightly sped up");
   if (segment.boundary_clamped) notes.push("Trimmed at next line");
   if (!notes.length) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
       {notes.map((note) => (
-        <span key={note} className="pp-chip">
+        <span key={note} className={`pp-chip ${note === "Not voiced yet" ? "bg-pasupu-soft" : ""}`}>
           {note}
         </span>
       ))}
@@ -23,13 +26,49 @@ function TimingNotes({ segment }) {
   );
 }
 
-export default function DialogueViewer({ segments = [], sourceLanguage = "en", onSeekSegment, maxHeight = "max-h-[560px]" }) {
+function IconButton({ label, onClick, children, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-150 hover:bg-sunken hover:text-ink disabled:opacity-40"
+      aria-label={label}
+      title={label}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * The finished transcript. With `editable`, lines can be rewritten and re-voiced
+ * one at a time without redoing the whole video.
+ */
+export default function DialogueViewer({
+  segments = [],
+  sourceLanguage = "en",
+  targetLanguage = "Telugu",
+  onSeekSegment,
+  maxHeight = "max-h-[560px]",
+  editable = false,
+  jobId,
+  version = 0,
+  onSaveLine,
+  onRegenerate,
+  busy = false,
+}) {
   const [query, setQuery] = useState("");
   const [speaker, setSpeaker] = useState("all");
   const [copiedId, setCopiedId] = useState(null);
   const [activeId, setActiveId] = useState(null);
+  const [editing, setEditing] = useState(null); // { id, text }
+  const [saving, setSaving] = useState(false);
+  const [playingId, setPlayingId] = useState(null);
+  const audioRef = useRef(null);
 
   const speakers = useMemo(() => [...new Set(segments.map((s) => s.speaker_id).filter(Boolean))], [segments]);
+  const pending = segments.filter((s) => s.needs_regeneration);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -41,6 +80,7 @@ export default function DialogueViewer({ segments = [], sourceLanguage = "en", o
   }, [segments, speaker, query]);
 
   if (!segments.length) return null;
+  const lang = languageCode(targetLanguage);
 
   function copy(id, text) {
     navigator.clipboard?.writeText(text);
@@ -53,6 +93,29 @@ export default function DialogueViewer({ segments = [], sourceLanguage = "en", o
     onSeekSegment?.(segment.start);
   }
 
+  function playLine(segment) {
+    const audio = audioRef.current || (audioRef.current = new Audio());
+    if (playingId === segment.id) {
+      audio.pause();
+      setPlayingId(null);
+      return;
+    }
+    audio.src = mediaUrl(`/api/dubbing/jobs/${jobId}/segments/${segment.id}/audio?v=${version}`);
+    audio.onended = () => setPlayingId(null);
+    audio.play().then(() => setPlayingId(segment.id)).catch(() => setPlayingId(null));
+  }
+
+  async function saveEdit(revoice) {
+    if (!editing) return;
+    setSaving(true);
+    const ok = await onSaveLine(editing.id, editing.text.trim());
+    setSaving(false);
+    if (!ok) return;
+    const id = editing.id;
+    setEditing(null);
+    if (revoice) onRegenerate?.([id]);
+  }
+
   const languageName = LANGUAGE_NAMES[sourceLanguage] || sourceLanguage?.toUpperCase();
 
   return (
@@ -61,7 +124,8 @@ export default function DialogueViewer({ segments = [], sourceLanguage = "en", o
         <div>
           <h3 className="text-base font-bold">Transcript</h3>
           <p className="pp-hint">
-            {segments.length} lines · {languageName} → తెలుగు · click a time to jump there
+            {segments.length} lines · {languageName} → {targetLanguage} · click a time to jump there
+            {editable && " · edit a line to re-voice just that line"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -94,11 +158,29 @@ export default function DialogueViewer({ segments = [], sourceLanguage = "en", o
         </div>
       </div>
 
+      {editable && pending.length > 0 && (
+        <div className="pp-callout pp-callout-note items-center justify-between">
+          <p className="min-w-0 flex-1">
+            {pending.length} {pending.length === 1 ? "line has" : "lines have"} changed since the video was made.
+          </p>
+          <button
+            type="button"
+            onClick={() => onRegenerate?.(pending.map((s) => s.id))}
+            disabled={busy}
+            className="pp-btn pp-btn-night pp-btn-sm shrink-0"
+          >
+            {busy ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+            Re-voice {pending.length === 1 ? "it" : `all ${pending.length}`}
+          </button>
+        </div>
+      )}
+
       <ul className={`pp-scroll ${maxHeight} divide-y divide-line overflow-y-auto pr-1`}>
         {visible.length === 0 && <li className="py-8 text-center text-sm text-ink-muted">No lines match your search.</li>}
         {visible.map((segment, index) => {
           const id = segment.id ?? index;
           const active = activeId === segment.id;
+          const isEditing = editing?.id === segment.id;
           return (
             <li key={id} className={`-mx-2 flex gap-3 rounded-lg px-2 py-3 transition-colors duration-300 ease-pasupu-out ${active ? "bg-pasupu-soft" : ""}`}>
               <button
@@ -115,24 +197,69 @@ export default function DialogueViewer({ segments = [], sourceLanguage = "en", o
                   <span className="h-2 w-2 rounded-full" style={{ background: speakerColor(segment.speaker_id) }} />
                   {speakerName(segment.speaker_id)}
                 </div>
-                <p lang="te" className="text-[17px] font-medium leading-relaxed">
-                  {segment.translated_text}
-                </p>
+                {isEditing ? (
+                  <div className="space-y-2">
+                    <textarea
+                      lang={lang}
+                      autoFocus
+                      value={editing.text}
+                      onChange={(event) => setEditing({ ...editing, text: event.target.value })}
+                      onKeyDown={(event) => event.key === "Escape" && setEditing(null)}
+                      rows={Math.min(4, Math.max(2, Math.ceil(editing.text.length / 55)))}
+                      maxLength={2000}
+                      className="pp-field resize-y text-[17px] font-medium leading-relaxed"
+                      aria-label="Edit line"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => saveEdit(true)}
+                        disabled={saving || busy || !editing.text.trim()}
+                        className="pp-btn pp-btn-night pp-btn-sm"
+                      >
+                        {saving ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                        Save and re-voice
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveEdit(false)}
+                        disabled={saving || !editing.text.trim()}
+                        className="pp-btn pp-btn-secondary pp-btn-sm"
+                      >
+                        Save only
+                      </button>
+                      <button type="button" onClick={() => setEditing(null)} className="pp-btn pp-btn-secondary pp-btn-sm px-2" aria-label="Cancel edit">
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p lang={lang} className="text-[17px] font-medium leading-relaxed">
+                    {segment.translated_text}
+                  </p>
+                )}
                 <p className="text-[13px] leading-snug text-ink-muted">{segment.original_text}</p>
                 <TimingNotes segment={segment} />
               </div>
-              <button
-                type="button"
-                onClick={() => copy(id, segment.translated_text)}
-                className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-150 hover:bg-sunken hover:text-ink"
-                aria-label="Copy Telugu line"
-              >
-                <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span key={copiedId === id ? "done" : "copy"} {...iconSwap} className="flex">
-                    {copiedId === id ? <Check size={14} className="text-leaf" /> : <Copy size={14} />}
-                  </motion.span>
-                </AnimatePresence>
-              </button>
+              <div className="flex shrink-0 flex-col gap-1">
+                {editable && !segment.needs_regeneration && (
+                  <IconButton label="Hear this line" onClick={() => playLine(segment)}>
+                    {playingId === segment.id ? <Pause size={14} /> : <Volume2 size={14} />}
+                  </IconButton>
+                )}
+                {editable && !isEditing && (
+                  <IconButton label="Edit line" disabled={busy} onClick={() => setEditing({ id: segment.id, text: segment.translated_text })}>
+                    <Pencil size={14} />
+                  </IconButton>
+                )}
+                <IconButton label="Copy line" onClick={() => copy(id, segment.translated_text)}>
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    <motion.span key={copiedId === id ? "done" : "copy"} {...iconSwap} className="flex">
+                      {copiedId === id ? <Check size={14} className="text-leaf" /> : <Copy size={14} />}
+                    </motion.span>
+                  </AnimatePresence>
+                </IconButton>
+              </div>
             </li>
           );
         })}

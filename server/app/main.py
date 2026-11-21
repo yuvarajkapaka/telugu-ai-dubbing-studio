@@ -595,6 +595,19 @@ async def download_subtitles(job_id: str, format: str = "srt", track: str = "dub
     )
 
 
+@app.get("/api/dubbing/jobs/{job_id}/source")
+async def get_source_video(job_id: str) -> FileResponse:
+    """The uploaded video, for side-by-side playback of jobs opened from history."""
+    job = _job_or_404(job_id)
+    name = job.context.get("video_file") if isinstance(job.context, dict) else None
+    candidates = [job.directory / name] if name else sorted(job.directory.glob("source.*"))
+    path = next((p for p in candidates if p.is_file() and p.suffix.lower() in SUPPORTED_VIDEO_EXTENSIONS), None)
+    if path is None:
+        raise HTTPException(status_code=404, detail="The original video is no longer stored.")
+    media = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska"}
+    return FileResponse(path, media_type=media[path.suffix.lower()])
+
+
 @app.get("/api/dubbing/jobs/{job_id}/speakers/{speaker_id}/reference")
 async def get_speaker_reference(job_id: str, speaker_id: str) -> FileResponse:
     """The clip the voice clone was made from, so the review screen can play it."""

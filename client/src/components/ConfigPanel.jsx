@@ -22,6 +22,12 @@ const MUSIC_LEVELS = [
 export default function ConfigPanel({
   sourceLanguage,
   setSourceLanguage,
+  targetLanguage,
+  setTargetLanguage,
+  targetLanguages = ["Telugu"],
+  reviewFirst,
+  setReviewFirst,
+  uploadProgress,
   backgroundLevel,
   setBackgroundLevel,
   enableVisualLipsync,
@@ -60,6 +66,25 @@ export default function ConfigPanel({
         </select>
       </div>
 
+      <div className="space-y-1.5">
+        <label htmlFor="target-language" className="pp-label">
+          Dub into
+        </label>
+        <select
+          id="target-language"
+          value={targetLanguage}
+          onChange={(event) => setTargetLanguage(event.target.value)}
+          disabled={disabled}
+          className="pp-field cursor-pointer"
+        >
+          {targetLanguages.map((language) => (
+            <option key={language} value={language}>
+              {language}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <fieldset className="space-y-1.5">
         <legend className="pp-label mb-1.5">Background music and sound</legend>
         <div className="pp-segmented" role="radiogroup" aria-label="Background music level">
@@ -82,8 +107,8 @@ export default function ConfigPanel({
         </div>
         <p className="pp-hint">
           {backgroundLevel === 0
-            ? "Only the Telugu voices will be heard."
-            : "The original voices are removed and the music is kept underneath the Telugu dialogue."}
+            ? `Only the ${targetLanguage} voices will be heard.`
+            : `The original voices are removed and the music is kept underneath the ${targetLanguage} dialogue.`}
         </p>
       </fieldset>
 
@@ -92,7 +117,7 @@ export default function ConfigPanel({
           <label htmlFor="lipsync" className="pp-label cursor-pointer">
             Match lip movements
           </label>
-          <p className="pp-hint">Redraws mouths to fit the Telugu speech. Adds about 30 seconds.</p>
+          <p className="pp-hint">Redraws mouths to fit the {targetLanguage} speech. Adds about 30 seconds.</p>
         </div>
         <button
           id="lipsync"
@@ -105,17 +130,40 @@ export default function ConfigPanel({
         />
       </div>
 
+      <div className="flex items-start justify-between gap-4 rounded-xl bg-sunken/70 p-3.5">
+        <div className="space-y-0.5">
+          <label htmlFor="review-first" className="pp-label cursor-pointer">
+            Review the script first
+          </label>
+          <p className="pp-hint">Pause after translation so you can fix lines and pick voices before anything is voiced.</p>
+        </div>
+        <button
+          id="review-first"
+          type="button"
+          role="switch"
+          aria-checked={reviewFirst}
+          disabled={disabled}
+          onClick={() => setReviewFirst(!reviewFirst)}
+          className="pp-switch"
+        />
+      </div>
+
       <div className="space-y-2">
         <button type="submit" disabled={blocked} className="pp-btn pp-btn-primary group w-full py-3 text-[15px]">
           <AnimatePresence mode="popLayout" initial={false}>
-            {isRunning ? (
+            {uploadProgress != null ? (
+              <motion.span key="uploading" {...iconSwap} className="pp-num inline-flex items-center gap-2">
+                <LoaderCircle size={17} className="animate-spin" />
+                Uploading {Math.round(uploadProgress * 100)}%
+              </motion.span>
+            ) : isRunning ? (
               <motion.span key="running" {...iconSwap} className="inline-flex items-center gap-2">
                 <LoaderCircle size={17} className="animate-spin" />
                 Dubbing…
               </motion.span>
             ) : (
               <motion.span key="idle" {...iconSwap} className="inline-flex items-center gap-2">
-                Dub into Telugu
+                Dub into {targetLanguage}
                 <ArrowRight
                   size={17}
                   className="transition-transform duration-200 ease-pasupu-out group-enabled:group-hover:translate-x-1"
@@ -124,7 +172,20 @@ export default function ConfigPanel({
             )}
           </AnimatePresence>
         </button>
-        {blockedReason && !isRunning && <p className="pp-hint text-center">{blockedReason}</p>}
+        {uploadProgress != null && (
+          <div
+            className="pp-progress"
+            role="progressbar"
+            aria-valuenow={Math.round(uploadProgress * 100)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Upload progress"
+            data-active="true"
+          >
+            <span style={{ "--pp-value": Math.max(0.02, uploadProgress) }} />
+          </div>
+        )}
+        {blockedReason && !isRunning && uploadProgress == null && <p className="pp-hint text-center">{blockedReason}</p>}
       </div>
     </form>
   );

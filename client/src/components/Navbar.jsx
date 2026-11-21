@@ -1,11 +1,12 @@
 import { motion } from "motion/react";
-import { Clapperboard, History, ScrollText, Info, Plus } from "lucide-react";
+import { BookOpen, Clapperboard, History, ScrollText, Info, Plus } from "lucide-react";
 import { slide } from "../pasupu/motion";
 
 const NAV_ITEMS = [
   { id: "studio", label: "Studio", icon: Clapperboard },
   { id: "history", label: "History", icon: History },
   { id: "editor", label: "Transcript", icon: ScrollText },
+  { id: "library", label: "Library", icon: BookOpen },
 ];
 
 const STATUS = {
