@@ -391,19 +391,23 @@ class AutomaticReferenceSelector:
             return None
         if duration <= max_s:
             return segment.start, segment.end, text
-        kept: list[dict] = []
-        for word in segment.words:
-            if float(word["end"]) - segment.start > max_s:
-                break
-            kept.append(word)
+        cut = _pause_cut(segment, max_s, min_s)
+        if cut is not None:
+            end, kept = cut
+            transcript = " ".join(str(w["word"]).strip() for w in kept if str(w["word"]).strip())
+            if transcript:
+                return segment.start, end, transcript
+        # No pause to cut at: the whole segment ends at a natural boundary, so
+        # accept it up to 8s rather than cut through a word.
+        if duration <= 8.0:
+            return segment.start, segment.end, text
+        # Last resort for long unbroken speech: cut after a word anyway.
+        kept = [w for w in segment.words if float(w["end"]) - segment.start <= max_s]
         if len(kept) >= 2:
             end = min(segment.end, float(kept[-1]["end"]) + 0.05)
             transcript = " ".join(str(w["word"]).strip() for w in kept if str(w["word"]).strip())
             if end - segment.start >= min_s and transcript:
                 return segment.start, end, transcript
-        # No usable word timings: keep the legacy 8s ceiling rather than lose the speaker.
-        if duration <= 8.0:
-            return segment.start, segment.end, text
         return None
 
     @staticmethod
@@ -428,6 +432,42 @@ class AutomaticReferenceSelector:
             return float(np.mean(np.abs(samples.astype(np.int32)) >= 500)) >= min_active_ratio
         except (OSError, MediaProcessingError, ValueError, wave.Error):
             return False
+
+
+_MIN_PAUSE_S = 0.12
+
+
+def _pause_cut(
+    segment: TranscriptionSegmentResult, max_s: float, min_s: float
+) -> tuple[float, list[dict]] | None:
+    """Pick where to end a shortened reference so it does not stop mid-speech.
+
+    IndicF5 continues the reference audio straight into the new line, so a
+    reference that ends on a half-spoken word makes every generated line start
+    with that fragment. Cut in the widest pause (prefer one after punctuation)
+    before max_s, and never past the start of the next word.
+    """
+    words = list(segment.words)
+    best: tuple[float, float, int] | None = None  # (score, end, word count)
+    for index, word in enumerate(words):
+        word_end = float(word["end"])
+        if word_end - segment.start > max_s:
+            break
+        if index < 1 or word_end - segment.start < min_s:
+            continue
+        next_start = float(words[index + 1]["start"]) if index + 1 < len(words) else segment.end + 0.3
+        gap = max(0.0, next_start - word_end)
+        punctuated = str(word["word"]).strip()[-1:] in ".,!?;:"
+        if gap < _MIN_PAUSE_S and not (punctuated and gap >= 0.05):
+            continue
+        # Wider pauses and sentence ends first; later cuts win ties (more voice).
+        score = min(gap, 0.5) + (0.3 if punctuated else 0.0) + 0.01 * index
+        end = min(segment.end, word_end + min(0.15, gap / 2))
+        if best is None or score > best[0]:
+            best = (score, end, index + 1)
+    if best is None:
+        return None
+    return best[1], words[: best[2]]
 
 
 def _resolve_assignments(

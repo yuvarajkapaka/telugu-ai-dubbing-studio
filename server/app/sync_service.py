@@ -331,6 +331,62 @@ def trim_silence_wav(
     return round(len(trimmed_samples) / framerate, 3)
 
 
+_VOICE_FRAME_S = 0.02
+
+
+def _voiced_frames(samples: np.ndarray, framerate: int) -> np.ndarray:
+    """Per-20ms flags for clear voice in the vocal stem (within 20 dB of its loud parts)."""
+    mono = samples.mean(axis=1) if samples.ndim > 1 else samples
+    frame = max(1, int(framerate * _VOICE_FRAME_S))
+    n = len(mono) // frame
+    if n == 0:
+        return np.zeros(0, dtype=bool)
+    rms = np.sqrt(np.mean(np.square(mono[: n * frame].astype(np.float64).reshape(n, frame)), axis=1))
+    loud = float(np.percentile(rms, 95))
+    return rms > loud * 0.1 if loud > 0 else np.zeros(n, dtype=bool)
+
+
+def _extend_over_speech(
+    voiced: np.ndarray,
+    framerate: int,
+    start: int,
+    end: int,
+    max_after_s: float = 1.5,
+    max_before_s: float = 0.5,
+    bridge_s: float = 0.2,
+) -> tuple[int, int]:
+    """Grow [start, end) (in samples) to cover voice that runs on past its edges.
+
+    Short dips (< bridge_s) inside a word count as speech; the growth is capped
+    so laughter or a separate remark further away is still kept.
+    """
+    if voiced.size == 0:
+        return start, end
+    frame = framerate * _VOICE_FRAME_S
+    bridge = max(1, int(bridge_s / _VOICE_FRAME_S))
+
+    def walk(index: int, step: int, limit: int) -> int:
+        last_voiced = index
+        quiet = 0
+        position = index
+        while 0 <= position + step < voiced.size and abs(position + step - index) <= limit:
+            position += step
+            if voiced[position]:
+                last_voiced = position
+                quiet = 0
+            else:
+                quiet += 1
+                if quiet > bridge:
+                    break
+        return last_voiced
+
+    end_frame = min(voiced.size - 1, int(end / frame))
+    start_frame = min(voiced.size - 1, int(start / frame))
+    new_end = walk(end_frame, 1, int(max_after_s / _VOICE_FRAME_S)) + 1
+    new_start = walk(start_frame, -1, int(max_before_s / _VOICE_FRAME_S))
+    return min(start, int(new_start * frame)), max(end, int(new_end * frame))
+
+
 def gated_vocals(
     vocals_path: Path,
     segments: list[dict[str, Any]],
@@ -363,9 +419,13 @@ def gated_vocals(
         fade_in = fade_in.reshape(-1, 1)
         fade_out = fade_out.reshape(-1, 1)
 
+    voiced = _voiced_frames(samples, framerate)
     for seg in segments:
         s = max(0, int(float(seg.get("start", 0.0)) * framerate) - pad_frames)
         e = min(len(samples), int(float(seg.get("end", 0.0)) * framerate) + pad_frames)
+        # Whisper's segment edges are often early: extend the mute over the
+        # speech that is still going on, or the original voice leaks under the dub.
+        s, e = _extend_over_speech(voiced, framerate, s, e)
         if e <= s:
             continue
 
