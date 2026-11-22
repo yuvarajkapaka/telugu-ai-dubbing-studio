@@ -42,7 +42,7 @@ const registry = [
   { speaker_id: "speaker-2", segment_count: 1, reference_transcript: "watch", reference_quality: "good" },
 ];
 
-async function mockApi(page) {
+async function mockApi(page, { maxUploadBytes = 500 * 1024 * 1024 } = {}) {
   const state = { job: makeJob(), patches: [], approved: false };
   const json = (route, body, status = 200) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -54,7 +54,7 @@ async function mockApi(page) {
     const method = request.method();
 
     if (path === "/api/health") return json(route, { status: "healthy", checks: {} });
-    if (path === "/api/languages") return json(route, { target_languages: ["Telugu", "Hindi", "Tamil"] });
+    if (path === "/api/languages") return json(route, { target_languages: ["Telugu", "Hindi", "Tamil"], max_upload_bytes: maxUploadBytes });
     if (path === "/api/voices") return json(route, []);
     if (path === "/api/dubbing/jobs" && method === "POST") {
       state.job = makeJob();
@@ -117,8 +117,18 @@ test("upload, review and edit the script, approve, see the result", async ({ pag
 
   // Review screen: nothing voiced yet, lines are editable.
   await expect(page.getByRole("heading", { name: "Check the Telugu script" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/job\/job-1$/);
+  await expect(page).toHaveTitle(/Script ready to check/);
   const line = page.getByLabel("Telugu line at 0:03");
   await expect(line).toHaveValue("ఇది చూడండి.");
+
+  // A line far longer than its 2.2 s slot is flagged; Undo restores it.
+  await line.fill("ఇది చాలా పొడవైన వాక్యం, ఇది ఖచ్చితంగా ఈ చిన్న సమయంలో సరిపోదు, అందుకే హెచ్చరిక కనిపించాలి.");
+  await expect(page.getByText("1 probably too long")).toBeVisible();
+  await page.getByRole("button", { name: "Undo changes" }).click();
+  await expect(line).toHaveValue("ఇది చూడండి.");
+  await expect(page.getByText("probably too long")).toHaveCount(0);
+
   await line.fill("ఇప్పుడు చూడండి.");
   await expect(page.getByText("1 changed")).toBeVisible();
   await shot(page, testInfo, "2-review");
@@ -134,7 +144,31 @@ test("upload, review and edit the script, approve, see the result", async ({ pag
   await expect(page.getByRole("button", { name: "Edit line" }).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Edit line" }).first().click();
+  await expect(page.getByText(/s slot/).first()).toBeVisible();
   await shot(page, testInfo, "3-result-editing");
+  await expect(page).toHaveTitle(/Telugu video ready/);
+
+  // Tabs are links, and Back returns to where you were.
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page).toHaveURL(/#\/history$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/job\/job-1$/);
+  await expect(page.getByRole("heading", { name: "Your Telugu video is ready" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Any video");
+});
+
+test("rejects a video over the server's size limit before uploading", async ({ page }) => {
+  await mockApi(page, { maxUploadBytes: 10 });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/up to 0 MB/)).toBeVisible();
+  await page.locator('input[type="file"]').first().setInputFiles({
+    name: "big.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.alloc(64),
+  });
+  await expect(page.getByRole("alert")).toContainText("the limit is");
+  await expect(page.getByRole("button", { name: "Dub into Telugu" })).toBeDisabled();
 });
 
 test("shows an offline message when the server is down", async ({ page }) => {

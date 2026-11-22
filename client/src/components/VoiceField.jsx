@@ -32,6 +32,10 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
   const canvasRef = useRef(null);
   const target = useRef({ energy, accent: accent ? 1 : 0 });
   target.current = { energy, accent: accent ? 1 : 0 };
+  // While paused, the still frame should still reflect the current stage;
+  // while running, the loop reads `target` so it must not restart on changes.
+  const stillEnergy = paused ? energy : 0;
+  const stillAccent = paused ? accent : false;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -166,8 +170,7 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
       reduce.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-    // While paused, the still frame should still reflect the current stage.
-  }, [paused, paused ? energy : 0, paused ? accent : false]);
+  }, [paused, stillEnergy, stillAccent]);
 
   return (
     <div

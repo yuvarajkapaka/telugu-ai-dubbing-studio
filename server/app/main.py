@@ -321,7 +321,12 @@ async def get_readiness():
 
 @app.get("/api/languages")
 async def get_languages() -> dict[str, object]:
-    return {"target_languages": list(SUPPORTED_TARGET_LANGUAGES), "default_target_language": "Telugu"}
+    return {
+        "target_languages": list(SUPPORTED_TARGET_LANGUAGES),
+        "default_target_language": "Telugu",
+        # Lets the UI reject an oversized video before uploading it.
+        "max_upload_bytes": settings.video_max_upload_bytes,
+    }
 
 
 # -------------------------------------------------------------- standalone

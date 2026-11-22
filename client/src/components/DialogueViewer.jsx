@@ -1,9 +1,18 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, Search, Volume2, X } from "lucide-react";
+import { ArrowLeftRight, Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, RotateCcw, Search, Volume2, X } from "lucide-react";
 import { iconSwap } from "../pasupu/motion";
 import { mediaUrl } from "../lib/api";
-import { formatClock, languageCode, speakerColor, speakerName } from "../lib/pipeline";
+import { formatClock, languageCode, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
+import useLinePlayer from "../hooks/useLinePlayer";
+import LineFitHint from "./LineFitHint";
+import ShortcutHint from "./ShortcutHint";
+
+const EDIT_SHORTCUTS = [
+  ["Ctrl", "Enter", "save and re-voice"],
+  ["Alt", "P", "hear the current dub"],
+  ["Esc", "", "cancel"],
+];
 
 const LANGUAGE_NAMES = { en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu", es: "Spanish", fr: "French", ja: "Japanese" };
 
@@ -54,6 +63,7 @@ export default function DialogueViewer({
   editable = false,
   jobId,
   version = 0,
+  sourceUrl,
   onSaveLine,
   onRegenerate,
   busy = false,
@@ -64,8 +74,8 @@ export default function DialogueViewer({
   const [activeId, setActiveId] = useState(null);
   const [editing, setEditing] = useState(null); // { id, text }
   const [saving, setSaving] = useState(false);
-  const [playingId, setPlayingId] = useState(null);
-  const audioRef = useRef(null);
+  const player = useLinePlayer();
+  const rate = useMemo(() => speakingRate(segments), [segments]);
 
   const speakers = useMemo(() => [...new Set(segments.map((s) => s.speaker_id).filter(Boolean))], [segments]);
   const pending = segments.filter((s) => s.needs_regeneration);
@@ -93,16 +103,19 @@ export default function DialogueViewer({
     onSeekSegment?.(segment.start);
   }
 
-  function playLine(segment) {
-    const audio = audioRef.current || (audioRef.current = new Audio());
-    if (playingId === segment.id) {
-      audio.pause();
-      setPlayingId(null);
-      return;
+  function sources(segment) {
+    return { dub: mediaUrl(`/api/dubbing/jobs/${jobId}/segments/${segment.id}/audio?v=${version}`), original: sourceUrl };
+  }
+
+  function onEditKey(event, segment) {
+    if (event.key === "Escape") setEditing(null);
+    else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      if (editing.text.trim() && !saving && !busy) saveEdit(!event.shiftKey);
+    } else if (event.altKey && event.key.toLowerCase() === "p" && !segment.needs_regeneration) {
+      event.preventDefault();
+      player.toggle("dub", segment, sources(segment));
     }
-    audio.src = mediaUrl(`/api/dubbing/jobs/${jobId}/segments/${segment.id}/audio?v=${version}`);
-    audio.onended = () => setPlayingId(null);
-    audio.play().then(() => setPlayingId(segment.id)).catch(() => setPlayingId(null));
   }
 
   async function saveEdit(revoice) {
@@ -204,12 +217,27 @@ export default function DialogueViewer({
                       autoFocus
                       value={editing.text}
                       onChange={(event) => setEditing({ ...editing, text: event.target.value })}
-                      onKeyDown={(event) => event.key === "Escape" && setEditing(null)}
+                      onKeyDown={(event) => onEditKey(event, segment)}
                       rows={Math.min(4, Math.max(2, Math.ceil(editing.text.length / 55)))}
                       maxLength={2000}
                       className="pp-field resize-y text-[17px] font-medium leading-relaxed"
                       aria-label="Edit line"
+                      aria-describedby={`edit-fit-${segment.id}`}
                     />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                      <LineFitHint id={`edit-fit-${segment.id}`} text={editing.text} segment={segment} rate={rate} />
+                      {segment.machine_translated_text && segment.machine_translated_text !== editing.text.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ ...editing, text: segment.machine_translated_text })}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium transition-colors duration-150 hover:bg-sunken hover:text-ink"
+                        >
+                          <RotateCcw size={12} />
+                          Use machine translation
+                        </button>
+                      )}
+                    </div>
+                    <ShortcutHint items={EDIT_SHORTCUTS} />
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -243,8 +271,13 @@ export default function DialogueViewer({
               </div>
               <div className="flex shrink-0 flex-col gap-1">
                 {editable && !segment.needs_regeneration && (
-                  <IconButton label="Hear this line" onClick={() => playLine(segment)}>
-                    {playingId === segment.id ? <Pause size={14} /> : <Volume2 size={14} />}
+                  <IconButton label="Hear this line" onClick={() => player.toggle("dub", segment, sources(segment))}>
+                    {player.playing === `dub:${segment.id}` ? <Pause size={14} /> : <Volume2 size={14} />}
+                  </IconButton>
+                )}
+                {editable && sourceUrl && !segment.needs_regeneration && (
+                  <IconButton label="Hear the original, then the dub" onClick={() => player.toggle("compare", segment, sources(segment))}>
+                    {player.playing === `compare:${segment.id}` ? <Pause size={14} /> : <ArrowLeftRight size={14} />}
                   </IconButton>
                 )}
                 {editable && !isEditing && (

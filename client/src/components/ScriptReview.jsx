@@ -1,31 +1,16 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { AlertTriangle, ArrowRight, LoaderCircle, Pause, Play, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Ear, LoaderCircle, Pause, Play, RotateCcw, X } from "lucide-react";
 import { mediaUrl } from "../lib/api";
-import { changedLines, formatClock, languageCode, speakerColor, speakerName } from "../lib/pipeline";
+import { changedLines, formatClock, languageCode, lineFit, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
 import { materialize } from "../pasupu/motion";
-
-/** One shared <audio> so starting a sample stops the previous one. */
-function useSamplePlayer() {
-  const [playing, setPlaying] = useState(null);
-  const [audio] = useState(() => (typeof Audio === "undefined" ? null : new Audio()));
-  function toggle(id, src) {
-    if (!audio) return;
-    if (playing === id) {
-      audio.pause();
-      setPlaying(null);
-      return;
-    }
-    audio.src = src;
-    audio.onended = () => setPlaying(null);
-    audio.play().then(() => setPlaying(id)).catch(() => setPlaying(null));
-  }
-  return { playing, toggle };
-}
+import useLinePlayer from "../hooks/useLinePlayer";
+import LineFitHint from "./LineFitHint";
+import ShortcutHint from "./ShortcutHint";
 
 function VoiceRow({ job, entry, voices, value, onChange, missing, player }) {
-  const sampleId = `ref-${entry.speaker_id}`;
   const saved = value ? voices.find((voice) => voice.voice_id === value) : null;
+  const sample = { id: `ref-${entry.speaker_id}` };
   const sampleSrc = saved
     ? mediaUrl(`/api/voices/${saved.voice_id}/audio`)
     : mediaUrl(`/api/dubbing/jobs/${job.job_id}/speakers/${entry.speaker_id}/reference`);
@@ -49,11 +34,11 @@ function VoiceRow({ job, entry, voices, value, onChange, missing, player }) {
       <button
         type="button"
         disabled={!canPlay}
-        onClick={() => player.toggle(sampleId, sampleSrc)}
+        onClick={() => player.toggle("dub", sample, { dub: sampleSrc })}
         className="pp-btn pp-btn-secondary pp-btn-sm"
         aria-label={`Play ${speakerName(entry.speaker_id)} voice sample`}
       >
-        {player.playing === sampleId ? <Pause size={13} /> : <Play size={13} />}
+        {player.playing === `dub:${sample.id}` ? <Pause size={13} /> : <Play size={13} />}
         Sample
       </button>
       <select
@@ -75,15 +60,23 @@ function VoiceRow({ job, entry, voices, value, onChange, missing, player }) {
   );
 }
 
-export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoices, onApprove, onCancel, onSeek, busy }) {
+const SHORTCUTS = [
+  ["Alt", "↑/↓", "previous / next line"],
+  ["Alt", "P", "hear the original"],
+  ["Ctrl", "Enter", "generate voices"],
+];
+
+export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines, onSetVoices, onApprove, onCancel, onSeek, busy }) {
   const [drafts, setDrafts] = useState(() =>
     Object.fromEntries(job.segments.map((s) => [s.id, { translated_text: s.translated_text, speaker_id: s.speaker_id }])),
   );
+  const fieldRefs = useRef({});
   const speakers = useMemo(() => job.speaker_registry || [], [job.speaker_registry]);
   const speakerIds = speakers.map((entry) => entry.speaker_id);
   const overrides = useMemo(() => job.voice_overrides || {}, [job.voice_overrides]);
   const lang = languageCode(job.target_language);
-  const player = useSamplePlayer();
+  const rate = useMemo(() => speakingRate(job.segments), [job.segments]);
+  const player = useLinePlayer();
 
   const missingSpeakers = useMemo(() => {
     const used = new Set(Object.values(drafts).map((d) => d.speaker_id));
@@ -94,17 +87,39 @@ export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoice
 
   const edits = changedLines(job.segments, drafts);
   const emptyLine = Object.values(drafts).some((d) => !d.translated_text.trim());
+  const tooLong = job.segments.filter((s) => lineFit(drafts[s.id].translated_text, s, rate).tooLong).length;
+  const canApprove = !busy && !emptyLine && missingSpeakers.length === 0;
 
   function update(id, patch) {
     setDrafts((current) => ({ ...current, [id]: { ...current[id], ...patch } }));
   }
 
   async function approve() {
+    if (!canApprove) return;
     if (edits.length) {
       const saved = await onSaveLines(edits);
       if (!saved) return;
     }
     onApprove();
+  }
+
+  function playOriginal(segment) {
+    if (sourceUrl) player.toggle("original", segment, { original: sourceUrl });
+  }
+
+  function onLineKey(event, index) {
+    const segment = job.segments[index];
+    if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const next = job.segments[index + (event.key === "ArrowDown" ? 1 : -1)];
+      if (next) fieldRefs.current[next.id]?.focus();
+    } else if (event.altKey && event.key.toLowerCase() === "p") {
+      event.preventDefault();
+      playOriginal(segment);
+    } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      approve();
+    }
   }
 
   return (
@@ -122,12 +137,7 @@ export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoice
             <X size={15} />
             Cancel job
           </button>
-          <button
-            type="button"
-            onClick={approve}
-            disabled={busy || emptyLine || missingSpeakers.length > 0}
-            className="pp-btn pp-btn-primary flex-1 sm:flex-none"
-          >
+          <button type="button" onClick={approve} disabled={!canApprove} className="pp-btn pp-btn-primary flex-1 sm:flex-none">
             {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
             Generate voices
             {!busy && <ArrowRight size={16} />}
@@ -148,29 +158,47 @@ export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoice
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <section className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-8" aria-labelledby="review-lines">
-          <div className="flex items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 id="review-lines" className="text-base font-bold">
               Lines
             </h3>
             <p className="pp-hint pp-num">
               {job.segments.length} lines{edits.length ? ` · ${edits.length} changed` : ""}
+              {tooLong ? <span className="font-semibold text-kumkum"> · {tooLong} probably too long</span> : null}
             </p>
           </div>
+          <ShortcutHint items={SHORTCUTS} />
           <ul className="divide-y divide-line">
-            {job.segments.map((segment) => {
+            {job.segments.map((segment, index) => {
               const draft = drafts[segment.id];
               const changed = edits.some((edit) => edit.id === segment.id);
+              const machine = segment.machine_translated_text;
+              const canRestoreMachine = machine && machine !== draft.translated_text.trim();
+              const hintId = `fit-${segment.id}`;
               return (
                 <li key={segment.id} className="flex gap-3 py-3">
-                  <button
-                    type="button"
-                    onClick={() => onSeek?.(segment.start)}
-                    className="pp-timecode-btn group h-fit shrink-0"
-                    title="Play the original from here"
-                  >
-                    <Play size={10} className="fill-current opacity-60 group-hover:opacity-100" />
-                    {formatClock(segment.start)}
-                  </button>
+                  <div className="flex shrink-0 flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onSeek?.(segment.start)}
+                      className="pp-timecode-btn group h-fit"
+                      title="Play the video from here"
+                    >
+                      <Play size={10} className="fill-current opacity-60 group-hover:opacity-100" />
+                      {formatClock(segment.start)}
+                    </button>
+                    {sourceUrl && (
+                      <button
+                        type="button"
+                        onClick={() => playOriginal(segment)}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition-colors duration-150 hover:bg-sunken hover:text-ink"
+                        aria-label={`Hear the original line at ${formatClock(segment.start)}`}
+                        title="Hear the original line (Alt+P)"
+                      >
+                        {player.playing === `original:${segment.id}` ? <Pause size={14} /> : <Ear size={14} />}
+                      </button>
+                    )}
+                  </div>
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-muted">
                       <span className="h-2 w-2 rounded-full" style={{ background: speakerColor(draft.speaker_id) }} />
@@ -190,19 +218,41 @@ export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoice
                       ) : (
                         speakerName(draft.speaker_id)
                       )}
-                      <span className="pp-num">· {Number(segment.slot_duration || segment.end - segment.start).toFixed(1)}s slot</span>
+                      <span aria-hidden="true">·</span>
+                      <LineFitHint id={hintId} text={draft.translated_text} segment={segment} rate={rate} />
                       {changed && <span className="pp-chip">Edited</span>}
                     </div>
                     <textarea
+                      ref={(element) => {
+                        fieldRefs.current[segment.id] = element;
+                      }}
                       lang={lang}
                       value={draft.translated_text}
                       onChange={(event) => update(segment.id, { translated_text: event.target.value })}
+                      onKeyDown={(event) => onLineKey(event, index)}
                       rows={Math.min(4, Math.max(1, Math.ceil(draft.translated_text.length / 60)))}
                       maxLength={2000}
                       className="pp-field resize-y text-[17px] font-medium leading-relaxed"
                       aria-label={`${job.target_language} line at ${formatClock(segment.start)}`}
+                      aria-describedby={hintId}
                     />
-                    <p className="text-[13px] leading-snug text-ink-muted">{segment.original_text}</p>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink-muted">{segment.original_text}</p>
+                      {(changed || canRestoreMachine) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            update(segment.id, changed
+                              ? { translated_text: segment.translated_text, speaker_id: segment.speaker_id }
+                              : { translated_text: machine })
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink-muted transition-colors duration-150 hover:bg-sunken hover:text-ink"
+                        >
+                          <RotateCcw size={12} />
+                          {changed ? "Undo changes" : "Use machine translation"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </li>
               );
@@ -231,9 +281,7 @@ export default function ScriptReview({ job, voices = [], onSaveLines, onSetVoice
               />
             ))}
           </ul>
-          {voices.length === 0 && (
-            <p className="pp-hint">Save a voice from a finished video to reuse it here.</p>
-          )}
+          {voices.length === 0 && <p className="pp-hint">Save a voice from a finished video to reuse it here.</p>}
         </aside>
       </div>
     </motion.div>

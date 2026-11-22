@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   changedLines,
+  DEFAULT_CHARS_PER_SECOND,
+  estimateDubSeconds,
+  jobTitle,
+  lineFit,
+  speakingRate,
   currentStepIndex,
   estimateRemaining,
   formatClock,
@@ -77,5 +82,33 @@ describe("changedLines", () => {
   it("ignores whitespace-only differences", () => {
     const drafts = { 0: { translated_text: "ఒకటి  ", speaker_id: "speaker-1" } };
     expect(changedLines(segments, drafts)).toEqual([]);
+  });
+});
+
+describe("line fit", () => {
+  it("uses the job's own speaking rate once enough lines are voiced", () => {
+    const voiced = [10, 20, 30].map((n, id) => ({ id, translated_text: "x".repeat(n), output_duration: n / 10 }));
+    expect(speakingRate(voiced)).toBe(10);
+    expect(speakingRate(voiced.slice(0, 2))).toBe(DEFAULT_CHARS_PER_SECOND);
+  });
+
+  it("flags a line that will not fit its slot", () => {
+    const slot = { slot_duration: 2 };
+    expect(lineFit("x".repeat(30), slot, 10).tooLong).toBe(true); // 3 s for 2 s
+    expect(lineFit("x".repeat(22), slot, 10).tooLong).toBe(false); // within tolerance
+  });
+});
+
+describe("tab title and estimates", () => {
+  it("shows progress while running and the result when done", () => {
+    expect(jobTitle({ status: "running", progress: 41.6, stage: "Translating" })).toMatch(/^42% · Translating/);
+    expect(jobTitle({ status: "completed", target_language: "Tamil" })).toMatch(/Tamil video ready/);
+    expect(jobTitle(null)).toBe("Telugu Dub Studio");
+  });
+
+  it("estimates longer for longer videos and lip-sync", () => {
+    expect(estimateDubSeconds(60)).toBeGreaterThan(estimateDubSeconds(30));
+    expect(estimateDubSeconds(30, true)).toBeGreaterThan(estimateDubSeconds(30));
+    expect(estimateDubSeconds(NaN)).toBeNull();
   });
 });

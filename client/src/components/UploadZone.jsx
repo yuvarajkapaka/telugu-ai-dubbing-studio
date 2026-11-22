@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { UploadCloud, RefreshCw, X } from "lucide-react";
-import { formatClock } from "../lib/pipeline";
+import { estimateDubSeconds, formatBytes, formatClock } from "../lib/pipeline";
 import { materialize } from "../pasupu/motion";
 
 const ACCEPT = ".mp4,.mov,.mkv,.webm,video/*";
 
-export default function UploadZone({ video, onFileSelect, onClear, disabled, sourcePreviewUrl, onMetadata }) {
+function roughMinutes(seconds) {
+  if (seconds == null) return null;
+  return seconds < 90 ? "about a minute" : `about ${Math.round(seconds / 60)} minutes`;
+}
+
+export default function UploadZone({ video, onFileSelect, onClear, disabled, sourcePreviewUrl, onMetadata, maxUploadBytes, lipsync = false }) {
   const [dragging, setDragging] = useState(false);
   const [metadata, setMetadata] = useState(null);
   const inputRef = useRef(null);
@@ -51,6 +56,7 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
   );
 
   const sizeMb = video ? (video.size / (1024 * 1024)).toFixed(1) : "0";
+  const estimate = metadata ? roughMinutes(estimateDubSeconds(metadata.duration, lipsync)) : null;
   return (
     <AnimatePresence mode="wait" initial={false}>
       {!video ? (
@@ -97,7 +103,7 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
           <span className="relative mt-1 text-sm text-ink-muted">
             or <span className="font-semibold text-ink underline decoration-pasupu decoration-2 underline-offset-4">browse files</span>
           </span>
-          <span className="pp-hint relative mt-4">MP4, MOV, MKV or WebM · up to 500 MB</span>
+          <span className="pp-hint relative mt-4">MP4, MOV, MKV or WebM · up to {formatBytes(maxUploadBytes || 500 * 1024 ** 2)}</span>
         </motion.label>
       ) : (
         <motion.div key="preview" {...materialize} className="space-y-3">
@@ -115,6 +121,7 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
                 {sizeMb} MB
                 {metadata && ` · ${formatClock(metadata.duration)} · ${metadata.resolution}`}
               </p>
+              {estimate && <p className="pp-hint">Dubbing takes {estimate}.</p>}
             </div>
             {!disabled && (
               <div className="flex shrink-0 items-center gap-1.5">

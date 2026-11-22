@@ -29,16 +29,12 @@ function StatusPill({ apiHealth }) {
   );
 }
 
-export default function Navbar({ activeTab, setActiveTab, onNewDub, jobActive, apiHealth, onOpenAbout }) {
+/** Tabs are real links (`hrefFor(tab)`), so Back, bookmarks and middle-click work. */
+export default function Navbar({ activeTab, hrefFor, onNewDub, jobActive, apiHealth, onOpenAbout }) {
   return (
     <header className="sticky top-0 z-40 bg-night text-on-night">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
-        <button
-          type="button"
-          onClick={() => setActiveTab("studio")}
-          className="flex min-w-0 items-center gap-2.5"
-          aria-label="Telugu Dub Studio home"
-        >
+        <a href={hrefFor("studio")} className="flex min-w-0 items-center gap-2.5" aria-label="Telugu Dub Studio home">
           <span
             lang="te"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-pasupu pt-0.5 text-xl font-bold leading-none text-on-pasupu"
@@ -48,16 +44,15 @@ export default function Navbar({ activeTab, setActiveTab, onNewDub, jobActive, a
           <span className="truncate font-display text-base font-bold tracking-tight">
             Telugu Dub<span className="hidden min-[420px]:inline"> Studio</span>
           </span>
-        </button>
+        </a>
 
         <nav className="ml-auto flex items-center gap-1 md:mr-auto md:ml-8" aria-label="Main">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
-              <button
+              <a
                 key={id}
-                type="button"
-                onClick={() => setActiveTab(id)}
+                href={hrefFor(id)}
                 aria-current={active ? "page" : undefined}
                 aria-label={label}
                 className={`relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-150 ${
@@ -74,7 +69,7 @@ export default function Navbar({ activeTab, setActiveTab, onNewDub, jobActive, a
                 )}
                 <Icon size={16} className={`relative transition-colors duration-150 ${active ? "text-pasupu" : ""}`} />
                 <span className="relative hidden md:inline">{label}</span>
-              </button>
+              </a>
             );
           })}
         </nav>

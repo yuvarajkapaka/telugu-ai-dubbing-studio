@@ -223,6 +223,11 @@ class ApiTests(unittest.TestCase):
         for key in ("ffmpeg", "llm_configured", "cuda_devices", "jobs_queued", "auth_enabled"):
             self.assertIn(key, body["checks"])
 
+    def test_languages_include_upload_limit(self):
+        body = self.client.get("/api/languages").json()
+        self.assertIn("Telugu", body["target_languages"])
+        self.assertGreater(body["max_upload_bytes"], 0)
+
     def test_glossary_endpoint_validates(self):
         response = self.client.put("/api/glossary", json={"entries": [{"source": "", "target": "x"}]})
         self.assertEqual(response.status_code, 422)

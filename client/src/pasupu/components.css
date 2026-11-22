@@ -386,6 +386,21 @@ h1, h2, h3, h4 {
   line-height: 18px;
 }
 
+/* Keyboard keys in shortcut legends. */
+.pp-kbd {
+  display: inline-flex;
+  min-width: 20px;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--pp-surface);
+  box-shadow: 0 0 0 1px var(--pp-line), 0 1px 0 var(--pp-line);
+  color: var(--pp-ink);
+  font-family: var(--pp-font-mono);
+  font-size: 11px;
+  line-height: 18px;
+}
+
 .pp-timecode-btn {
   display: inline-flex;
   align-items: center;

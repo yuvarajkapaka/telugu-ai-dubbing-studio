@@ -80,6 +80,11 @@ export function formatDuration(totalSeconds) {
   return `${m}m ${String(r).padStart(2, "0")}s`;
 }
 
+export function formatBytes(bytes) {
+  if (!bytes) return "0 MB";
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
 export function formatClock(seconds) {
   if (seconds == null || Number.isNaN(seconds)) return "0:00";
   const m = Math.floor(seconds / 60);
@@ -110,6 +115,49 @@ const LANGUAGE_CODES = {
 /** "Telugu" -> "te", for lang attributes on dubbed text. */
 export function languageCode(name) {
   return LANGUAGE_CODES[(name || "telugu").toLowerCase()] || undefined;
+}
+
+// Median of real Telugu dubs (characters per second of generated speech).
+export const DEFAULT_CHARS_PER_SECOND = 18;
+// The pipeline can speed a line up a little to fit, so only warn past this.
+const FIT_TOLERANCE = 1.15;
+
+/** This job's speaking rate from lines already voiced, or the default. */
+export function speakingRate(segments = []) {
+  const rates = segments
+    .filter((s) => s.output_duration > 0.8 && s.translated_text && !s.needs_regeneration)
+    .map((s) => s.translated_text.length / s.output_duration)
+    .sort((a, b) => a - b);
+  if (rates.length < 3) return DEFAULT_CHARS_PER_SECOND;
+  return rates[Math.floor(rates.length / 2)];
+}
+
+/** Whether a line will fit its time slot: { seconds, slot, tooLong }. */
+export function lineFit(text, segment, rate = DEFAULT_CHARS_PER_SECOND) {
+  const slot = Number(segment.slot_duration || segment.end - segment.start) || 0;
+  const seconds = (text || "").trim().length / rate;
+  return { seconds, slot, tooLong: slot > 0 && seconds > slot * FIT_TOLERANCE };
+}
+
+/** Rough dubbing time for a video of this length, in seconds (RTX 4050, bf16). */
+export function estimateDubSeconds(videoSeconds, lipsync = false) {
+  if (!videoSeconds || Number.isNaN(videoSeconds)) return null;
+  // ~60 s of fixed model work plus ~1.5 s per second of video, measured on real clips.
+  return 60 + videoSeconds * 1.5 + (lipsync ? LIPSYNC_SECONDS + videoSeconds * 0.5 : 0);
+}
+
+/** Browser tab title for a job, so progress is visible from other tabs. */
+export function jobTitle(job, appName = "Telugu Dub Studio") {
+  if (!job) return appName;
+  const language = job.target_language || "Telugu";
+  if (job.status === "running" || job.status === "queued") {
+    return `${Math.round(job.progress || 0)}% · ${job.status === "queued" ? "Queued" : job.stage || "Dubbing"} · ${appName}`;
+  }
+  if (job.status === "awaiting_review") return `Script ready to check · ${appName}`;
+  if (job.status === "completed") return `✓ ${language} video ready · ${appName}`;
+  if (job.status === "failed") return `Dub failed · ${appName}`;
+  if (job.status === "cancelled") return `Dub cancelled · ${appName}`;
+  return appName;
 }
 
 /** Lines whose text or speaker differs from what the server has. */
