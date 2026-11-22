@@ -26,7 +26,6 @@ RUN python3 -m venv /opt/venvs/api \
     && grep -v '^nvidia-' requirements.txt > requirements-api.txt \
     && /opt/venvs/api/bin/pip install -r requirements-api.txt
 RUN python3 -m venv /opt/venvs/indicf5 && /opt/venvs/indicf5/bin/pip install -r requirements-indicf5.txt
-RUN python3 -m venv /opt/venvs/demucs && /opt/venvs/demucs/bin/pip install -r requirements-demucs.txt
 RUN python3 -m venv /opt/venvs/diarization && /opt/venvs/diarization/bin/pip install -r requirements-diarization.txt
 
 FROM base AS runtime
@@ -42,7 +41,7 @@ ENV PATH=/opt/venvs/api/bin:$PATH \
     GLOSSARY_PATH=/data/glossary.json \
     INDICF5_OUTPUT_DIR=/data/generated_audio \
     INDICF5_PYTHON_EXECUTABLE=/opt/venvs/indicf5/bin/python \
-    DEMUCS_PYTHON_EXECUTABLE=/opt/venvs/demucs/bin/python \
+    DEMUCS_PYTHON_EXECUTABLE=/opt/venvs/diarization/bin/python \
     DIARIZATION_PYTHON_EXECUTABLE=/opt/venvs/diarization/bin/python
 RUN useradd --create-home --uid 1000 dubber && mkdir -p /data && chown dubber /data
 USER dubber

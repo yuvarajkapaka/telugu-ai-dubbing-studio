@@ -130,7 +130,8 @@ class Settings(BaseSettings):
     # --- Demucs --------------------------------------------------------
     demucs_model: str = "htdemucs"
     demucs_cache_dir: str | None = None
-    demucs_python_executable: Path = _venv_python(".venv-demucs")
+    # Demucs shares the diarization environment (same torch build).
+    demucs_python_executable: Path = _venv_python(".venv-diarization")
 
     model_config = SettingsConfigDict(
         env_file=SERVER_ENV_FILE,

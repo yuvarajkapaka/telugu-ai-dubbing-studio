@@ -1,4 +1,4 @@
-"""Long-lived Demucs separation worker (runs inside .venv-demucs).
+"""Long-lived Demucs separation worker (runs inside .venv-diarization).
 
 Reads one JSON request per line on stdin and writes one JSON response per line
 on stdout. Keeping the process alive avoids re-importing torch and reloading

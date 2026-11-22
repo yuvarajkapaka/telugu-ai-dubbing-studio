@@ -234,16 +234,9 @@ so residual speech in `no_vocals` is possible and must be checked for each
 source type. If separation is unavailable or fails, the original audio is
 muted and the job reports that background audio was not preserved.
 
-Prepare Demucs separately from the FastAPI, diarization, and IndicF5
-environments:
-
-```powershell
-py -3.10 -m venv server\.venv-demucs
-server\.venv-demucs\Scripts\python.exe -m pip install -r server\requirements-demucs.txt
-```
-
-The configured Hugging Face cache is reused for HTDemucs weights; weights
-are not duplicated into the application environment.
+Demucs runs in the diarization environment below (both use the same CUDA
+torch build, so one copy saves about 3 GB). The configured Hugging Face cache
+is reused for HTDemucs weights.
 
 Prepare diarization separately from the FastAPI and IndicF5 environments.
 The package installs CPU Torch by default; this is isolated from both the

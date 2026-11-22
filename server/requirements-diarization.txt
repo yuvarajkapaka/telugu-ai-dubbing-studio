@@ -1,5 +1,7 @@
-# Install in server/.venv-diarization. CUDA build of torch (needs NVIDIA driver >= CUDA 13):
+# Install in server/.venv-diarization. It runs both pyannote speaker diarization and
+# Demucs separation, which share this CUDA build of torch (needs NVIDIA driver >= CUDA 13):
 #   pip install -r requirements-diarization.txt
 --extra-index-url https://download.pytorch.org/whl/cu130
 torch==2.14.1+cu130
 pyannote.audio>=4.0,<5
+demucs>=4.1,<5
