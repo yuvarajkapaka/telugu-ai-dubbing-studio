@@ -117,7 +117,10 @@ export default function ConfigPanel({
           <label htmlFor="lipsync" className="pp-label cursor-pointer">
             Match lip movements
           </label>
-          <p className="pp-hint">Redraws mouths to fit the {targetLanguage} speech. Adds about 30 seconds.</p>
+          <p className="pp-hint">
+            Experimental: redraws mouths to fit the {targetLanguage} speech, but they can look blurry or
+            distorted. Adds about 30 seconds.
+          </p>
         </div>
         <button
           id="lipsync"
