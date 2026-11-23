@@ -1,16 +1,16 @@
 import { motion } from "motion/react";
 import ScriptReview from "../components/ScriptReview";
 import { Notes } from "../components/PipelineTracker";
-import { crossfade } from "../pasupu/motion";
+import { FRAME_GLIDE, crossfade } from "../pasupu/motion";
 
-export default function ReviewScreen({ job, errorBanner, sourceUrl, voices, actions, busy, onSeek }) {
+export default function ReviewScreen({ ref, job, errorBanner, sourceUrl, voices, actions, busy, onSeek }) {
   return (
-    <motion.div {...crossfade} className="space-y-6">
+    <motion.div ref={ref} {...crossfade} className="space-y-6">
       {errorBanner}
       {sourceUrl && (
-        <div className="pp-frame mx-auto max-w-xl rounded-xl">
+        <motion.div layoutId="source-frame" transition={FRAME_GLIDE} className="pp-frame mx-auto max-w-xl rounded-xl">
           <video src={sourceUrl} controls playsInline className="aspect-video max-h-72 w-full object-contain" />
-        </div>
+        </motion.div>
       )}
       <ScriptReview
         job={job}

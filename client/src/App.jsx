@@ -82,6 +82,15 @@ export default function App() {
     }
   }, [route.jobId, route.tab, job, open, close, replace]);
 
+  // Fetch the job screens in the background once a job exists, so the first
+  // switch to review/result never flashes the loading placeholder mid-glide.
+  const hasJob = Boolean(job);
+  useEffect(() => {
+    if (!hasJob) return;
+    import("./screens/ReviewScreen");
+    import("./screens/ResultScreen");
+  }, [hasJob]);
+
   const hrefFor = useCallback((tab) => formatRoute({ tab, jobId: tab === "studio" ? job?.job_id : null }), [job?.job_id]);
 
   function toggleAmbient() {
@@ -207,14 +216,16 @@ export default function App() {
                 )}
 
                 {route.tab === "studio" && (
-                  <motion.div key="studio" {...crossfade}>
+                  <motion.div key="studio" {...crossfade} className="relative">
                     {/* Stays mounted while the screen below changes, so its progress animates. */}
                     {studioScreen !== "upload" && (
                       <div className="mb-6">
                         <WorkflowStepper currentStep={stepper.current} steps={stepper.steps} />
                       </div>
                     )}
-                    <AnimatePresence mode="wait" initial={false}>
+                    {/* popLayout (not wait): the old screen is lifted out while the new one
+                        enters, so the shared video frame can glide from one to the other. */}
+                    <AnimatePresence mode="popLayout" initial={false}>
                       {studioScreen === "upload" && (
                         <UploadScreen
                           key="upload"

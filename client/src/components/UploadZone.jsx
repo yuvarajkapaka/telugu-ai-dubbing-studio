@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { UploadCloud, RefreshCw, X } from "lucide-react";
 import { estimateDubSeconds, formatBytes, formatClock } from "../lib/pipeline";
-import { materialize } from "../pasupu/motion";
+import { FRAME_GLIDE, materialize } from "../pasupu/motion";
 
 const ACCEPT = ".mp4,.mov,.mkv,.webm,video/*";
 
@@ -108,9 +108,9 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
       ) : (
         <motion.div key="preview" {...materialize} className="space-y-3">
           {sourcePreviewUrl && (
-            <div className="pp-frame rounded-xl">
+            <motion.div layoutId="source-frame" transition={FRAME_GLIDE} className="pp-frame rounded-xl">
               <video src={sourcePreviewUrl} controls playsInline className="aspect-video max-h-60 w-full object-contain" />
-            </div>
+            </motion.div>
           )}
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">

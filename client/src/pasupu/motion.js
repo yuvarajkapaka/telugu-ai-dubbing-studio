@@ -21,6 +21,12 @@ export const duration = {
 /** Smooth deceleration, no overshoot: the production default. */
 export const spring = { type: "spring", duration: 0.45, bounce: 0 };
 
+/**
+ * The source video's frame moving between studio screens (shared layoutId):
+ * a large surface travelling far, so it earns a slower, softer spring.
+ */
+export const FRAME_GLIDE = { layout: { type: "spring", duration: 0.55, bounce: 0 } };
+
 /** Sliding indicators (segmented pills, nav highlights) moved with layoutId. */
 export const slide = { type: "spring", duration: 0.35, bounce: 0 };
 

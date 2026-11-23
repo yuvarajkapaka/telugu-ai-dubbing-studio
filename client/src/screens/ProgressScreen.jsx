@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { Bell, BellRing } from "lucide-react";
 import PipelineTracker from "../components/PipelineTracker";
-import { crossfade } from "../pasupu/motion";
+import { FRAME_GLIDE, crossfade } from "../pasupu/motion";
 
 function NotifyToggle({ permission, onEnable }) {
   if (permission === "unsupported" || permission === "denied") return null;
@@ -21,17 +21,17 @@ function NotifyToggle({ permission, onEnable }) {
   );
 }
 
-export default function ProgressScreen({ job, errorBanner, error, sourceUrl, videoName, language, onRetry, onCancel, cancelling, onReset, notify }) {
+export default function ProgressScreen({ ref, job, errorBanner, error, sourceUrl, videoName, language, onRetry, onCancel, cancelling, onReset, notify }) {
   const isRunning = job.status === "running" || job.status === "queued";
   return (
-    <motion.div {...crossfade} className="space-y-6">
+    <motion.div ref={ref} {...crossfade} className="space-y-6">
       {errorBanner}
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <aside className="pp-card order-2 min-w-0 space-y-3 p-4 lg:order-1 lg:col-span-5">
           {sourceUrl ? (
-            <div className="pp-frame rounded-xl">
+            <motion.div layoutId="source-frame" transition={FRAME_GLIDE} className="pp-frame rounded-xl">
               <video src={sourceUrl} controls playsInline className="aspect-video w-full object-contain" />
-            </div>
+            </motion.div>
           ) : null}
           <div>
             <p className="truncate text-sm font-semibold">{job.video_name || videoName || "Video from history"}</p>

@@ -12,10 +12,10 @@ const FEATURES = [
   { icon: ScrollText, title: "Fits the timing", body: "Lines are written to match each speaker's pauses." },
 ];
 
-export default function UploadScreen({ form, onStart, targetLanguages, errorBanner, apiOffline, maxUploadBytes }) {
+export default function UploadScreen({ ref, form, onStart, targetLanguages, errorBanner, apiOffline, maxUploadBytes }) {
   const busy = form.uploadProgress != null;
   return (
-    <motion.div {...crossfade} className="space-y-6">
+    <motion.div ref={ref} {...crossfade} className="space-y-6">
       <Hero language={form.options.targetLanguage} />
       {errorBanner}
       <Spotlight as="section" className="pp-card grid gap-6 p-5 sm:p-6 lg:grid-cols-2 lg:gap-8">
