@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { Bell, BellRing } from "lucide-react";
 import PipelineTracker from "../components/PipelineTracker";
-import { materialize } from "../pasupu/motion";
+import { crossfade } from "../pasupu/motion";
 
 function NotifyToggle({ permission, onEnable }) {
   if (permission === "unsupported" || permission === "denied") return null;
@@ -24,7 +24,7 @@ function NotifyToggle({ permission, onEnable }) {
 export default function ProgressScreen({ job, errorBanner, error, sourceUrl, videoName, language, onRetry, onCancel, cancelling, onReset, notify }) {
   const isRunning = job.status === "running" || job.status === "queued";
   return (
-    <motion.div {...materialize} className="space-y-6">
+    <motion.div {...crossfade} className="space-y-6">
       {errorBanner}
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <aside className="pp-card order-2 min-w-0 space-y-3 p-4 lg:order-1 lg:col-span-5">

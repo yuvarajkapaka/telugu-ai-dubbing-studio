@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { materialize } from "../pasupu/motion";
 import { Bookmark, Check, LoaderCircle, Pause, Play } from "lucide-react";
 import { mediaUrl } from "../lib/api";
 import { speakerColor, speakerName } from "../lib/pipeline";
@@ -105,7 +107,9 @@ export default function SpeakerRegistry({ job, speakerRegistry = [], voices = []
                   </button>
                 )
               )}
+              <AnimatePresence initial={false}>
               {saving === entry.speaker_id && (
+                <motion.div key="save" {...materialize} className="w-full">
                 <SaveVoiceForm
                   defaultName={`${job?.video_name ? job.video_name.replace(/\.[^.]+$/, "") + " · " : ""}${speakerName(entry.speaker_id)}`.slice(0, 60)}
                   onSave={(name) => onSaveVoice(entry.speaker_id, name)}
@@ -114,7 +118,9 @@ export default function SpeakerRegistry({ job, speakerRegistry = [], voices = []
                     if (ok) setSaved((current) => ({ ...current, [entry.speaker_id]: true }));
                   }}
                 />
+                </motion.div>
               )}
+              </AnimatePresence>
             </li>
           );
         })}

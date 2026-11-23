@@ -32,21 +32,23 @@ export const materialize = {
 };
 
 /**
- * `materialize`, arriving `delay` seconds later: for the secondary sections of
- * a screen, so the eye lands on the headline first. Keep delays under ~0.15 s.
+ * Secondary sections of a screen, arriving `delay` seconds after the primary
+ * card. No blur: one blur per moment, and the primary card already has it.
+ * Keep delays under ~0.15 s.
  */
 export function materializeAfter(delay) {
   return {
-    ...materialize,
-    animate: { ...materialize.animate, transition: { ...materialize.animate.transition, delay } },
+    initial: { opacity: 0, y: 6 },
+    animate: { opacity: 1, y: 0, transition: { duration: duration.enter, ease: ease.out, delay } },
+    exit: materialize.exit,
   };
 }
 
-/** Switching between views of the same page (tabs): opacity only, fast. */
+/** Switching between views and screens: opacity only, fast — these repeat all session. */
 export const crossfade = {
   initial: { opacity: 0 },
-  animate: { opacity: 1, transition: { duration: duration.base, ease: ease.out } },
-  exit: { opacity: 0, transition: { duration: duration.fast, ease: ease.exit } },
+  animate: { opacity: 1, transition: { duration: 0.15, ease: ease.out } },
+  exit: { opacity: 0, transition: { duration: 0.1, ease: ease.exit } },
 };
 
 /** Icon swaps (copy -> check, spinner -> done). */

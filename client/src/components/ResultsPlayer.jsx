@@ -76,7 +76,11 @@ function SubtitleMenu({ job }) {
       <AnimatePresence>
         {open && (
           <motion.ul
-            {...materialize}
+            // Grows out of its button (top right), quick: a utility menu, not a moment.
+            initial={{ opacity: 0, scale: 0.97, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0, transition: { duration: 0.16, ease: ease.out } }}
+            exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1, ease: ease.exit } }}
+            style={{ transformOrigin: "top right" }}
             role="menu"
             className="absolute right-0 z-20 mt-1.5 w-56 overflow-hidden rounded-xl bg-surface p-1 shadow-pop"
           >
@@ -180,7 +184,7 @@ export default function ResultsPlayer({ job, outputUrl, sourceUrl, onNewDub, onS
       </AnimatePresence>
       </CircleReveal>
 
-      <Timeline segments={job.segments} onSeek={onSeek} activeTime={time} />
+      <Timeline segments={job.segments} onSeek={onSeek} activeTime={time} language={language} />
     </motion.div>
   );
 }

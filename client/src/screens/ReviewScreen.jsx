@@ -1,11 +1,11 @@
 import { motion } from "motion/react";
 import ScriptReview from "../components/ScriptReview";
 import { Notes } from "../components/PipelineTracker";
-import { materialize } from "../pasupu/motion";
+import { crossfade } from "../pasupu/motion";
 
 export default function ReviewScreen({ job, errorBanner, sourceUrl, voices, actions, busy, onSeek }) {
   return (
-    <motion.div {...materialize} className="space-y-6">
+    <motion.div {...crossfade} className="space-y-6">
       {errorBanner}
       {sourceUrl && (
         <div className="pp-frame mx-auto max-w-xl rounded-xl">

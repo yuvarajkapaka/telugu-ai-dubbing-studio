@@ -60,33 +60,66 @@
 }
 
 /* ---------- Pointer spotlight (pasupu/interactive.jsx <Spotlight>) ----------
- * A soft glow that follows the pointer inside a surface. JS only sets --mx/--my
- * and data-lit; on touch screens and under reduced motion nothing is attached. */
+ * A soft glow that follows the pointer inside a surface. JS sets --mx/--my
+ * (one write per frame) and data-lit; nothing is attached on touch screens or
+ * under reduced motion.
+ *
+ * The glow is painted as a background layer of the card itself, so the card
+ * reads its own variables. That lets them be registered `inherits: false`:
+ * moving the pointer restyles the card, not every field and video inside it.
+ * The fade is a transition of the registered colour --pp-glow. */
+@property --mx {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+@property --my {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+@property --pp-glow {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 .pp-spotlight {
-  position: relative;
-  isolation: isolate;
+  --pp-glow: transparent;
+  background-image: radial-gradient(380px circle at var(--mx) var(--my), var(--pp-glow), transparent 70%);
+  transition: --pp-glow var(--pp-dur-base) var(--pp-ease-out);
 }
-.pp-spotlight::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    380px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in oklch, var(--pp-pasupu) 11%, transparent),
-    transparent 70%
-  );
-  transition: opacity var(--pp-dur-base) var(--pp-ease-out);
-}
-.pp-spotlight[data-lit="true"]::before {
-  opacity: 1;
+.pp-spotlight[data-lit="true"] {
+  --pp-glow: color-mix(in oklch, var(--pp-pasupu) 11%, transparent);
 }
 
 /* Hero word in any Indic script: subset fonts loaded only for these words. */
 .pp-script-word {
   font-family: "Anek Telugu", "Anek Devanagari", "Anek Tamil", "Anek Kannada", "Anek Malayalam", "Anek Bangla",
     "Anek Gujarati", "Anek Odia", "Anek Gurmukhi", var(--pp-font-sans);
+}
+
+/* Language change: a soft light pass across the marker, like ink being re-laid.
+   One shot per change (the element is re-keyed), transform + opacity only. */
+.pp-ink-sweep {
+  position: absolute;
+  z-index: -1;
+  inset: var(--pp-marker-top) 0 var(--pp-marker-bottom);
+  overflow: hidden;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.pp-ink-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 15%, oklch(1 0 0 / 0.75) 50%, transparent 85%);
+  transform: translateX(-110%);
+  animation: pp-ink-sweep 0.7s var(--pp-ease-out) 0.1s both;
+}
+@keyframes pp-ink-sweep {
+  to { transform: translateX(110%); opacity: 0.2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pp-ink-sweep { display: none; }
 }

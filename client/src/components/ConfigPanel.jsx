@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, LoaderCircle } from "lucide-react";
-import { iconSwap, slide } from "../pasupu/motion";
+import { crossfade, iconSwap, slide } from "../pasupu/motion";
 import { Magnetic } from "../pasupu/interactive";
 
 const LANGUAGES = [
@@ -178,8 +178,11 @@ export default function ConfigPanel({
           </AnimatePresence>
         </button>
         </Magnetic>
+        <AnimatePresence initial={false}>
         {uploadProgress != null && (
-          <div
+          <motion.div
+            key="upload"
+            {...crossfade}
             className="pp-progress"
             role="progressbar"
             aria-valuenow={Math.round(uploadProgress * 100)}
@@ -189,8 +192,9 @@ export default function ConfigPanel({
             data-active="true"
           >
             <span style={{ "--pp-value": Math.max(0.02, uploadProgress) }} />
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
         {blockedReason && !isRunning && uploadProgress == null && <p className="pp-hint text-center">{blockedReason}</p>}
       </div>
     </form>

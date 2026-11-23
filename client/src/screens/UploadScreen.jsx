@@ -3,7 +3,7 @@ import { Music, ScrollText, Users } from "lucide-react";
 import Hero from "../components/Hero";
 import UploadZone from "../components/UploadZone";
 import ConfigPanel from "../components/ConfigPanel";
-import { materialize } from "../pasupu/motion";
+import { crossfade } from "../pasupu/motion";
 import { ScrollReveal, Spotlight } from "../pasupu/interactive";
 
 const FEATURES = [
@@ -15,7 +15,7 @@ const FEATURES = [
 export default function UploadScreen({ form, onStart, targetLanguages, errorBanner, apiOffline, maxUploadBytes }) {
   const busy = form.uploadProgress != null;
   return (
-    <motion.div {...materialize} className="space-y-6">
+    <motion.div {...crossfade} className="space-y-6">
       <Hero language={form.options.targetLanguage} />
       {errorBanner}
       <Spotlight as="section" className="pp-card grid gap-6 p-5 sm:p-6 lg:grid-cols-2 lg:gap-8">

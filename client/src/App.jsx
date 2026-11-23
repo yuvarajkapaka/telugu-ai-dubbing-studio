@@ -181,7 +181,9 @@ export default function App() {
           <VoiceField energy={waveEnergy} accent={speaking || isCompleted} paused={!ambientOn} />
           <main className="relative mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
             <Suspense fallback={<ScreenFallback />}>
-              <AnimatePresence mode="wait" initial={false}>
+              {/* Tabs overlap instead of queueing (popLayout lifts the old one out of flow):
+                  switching is frequent, so it must feel instant. */}
+              <AnimatePresence mode="popLayout" initial={false}>
                 {route.tab === "history" && (
                   <motion.div key="history" {...crossfade}>
                     <JobHistory

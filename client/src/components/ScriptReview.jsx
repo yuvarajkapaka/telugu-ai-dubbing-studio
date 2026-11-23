@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, ArrowRight, Ear, LoaderCircle, Pause, Play, RotateCcw, X } from "lucide-react";
 import { mediaUrl } from "../lib/api";
 import { changedLines, formatClock, languageCode, lineFit, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
 import { materialize, materializeAfter } from "../pasupu/motion";
 import { Magnetic, Spotlight } from "../pasupu/interactive";
+import LevelBars from "./LevelBars";
 import useLinePlayer from "../hooks/useLinePlayer";
 import LineFitHint from "./LineFitHint";
 import ShortcutHint from "./ShortcutHint";
@@ -148,16 +149,18 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
         </div>
       </div>
 
+      <AnimatePresence initial={false}>
       {(missingSpeakers.length > 0 || emptyLine) && (
-        <div role="alert" className="pp-callout pp-callout-danger">
+        <motion.div key="invalid" {...materialize} role="alert" className="pp-callout pp-callout-danger">
           <AlertTriangle size={18} className="mt-0.5 shrink-0" />
           <p>
             {emptyLine
               ? "Every line needs some text before voices can be generated."
               : `Choose a saved voice for ${missingSpeakers.map(speakerName).join(", ")}, or move their lines to another speaker.`}
           </p>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <motion.div {...materializeAfter(0.08)} className="grid items-start gap-6 lg:grid-cols-12">
         <Spotlight as="section" className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-8" aria-labelledby="review-lines">
@@ -198,7 +201,7 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
                         aria-label={`Hear the original line at ${formatClock(segment.start)}`}
                         title="Hear the original line (Alt+P)"
                       >
-                        {player.playing === `original:${segment.id}` ? <Pause size={14} /> : <Ear size={14} />}
+                        {player.playing === `original:${segment.id}` ? <LevelBars size={14} /> : <Ear size={14} />}
                       </button>
                     )}
                   </div>

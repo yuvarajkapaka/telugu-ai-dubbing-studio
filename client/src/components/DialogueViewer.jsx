@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeftRight, Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, RotateCcw, Search, Volume2, X } from "lucide-react";
+import { ArrowLeftRight, Check, Copy, LoaderCircle, Pencil, Play, RefreshCw, RotateCcw, Search, Volume2, X } from "lucide-react";
 import { iconSwap, materialize } from "../pasupu/motion";
 import { Spotlight } from "../pasupu/interactive";
 import { mediaUrl } from "../lib/api";
 import { formatClock, languageCode, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
+import LevelBars from "./LevelBars";
 import useLinePlayer from "../hooks/useLinePlayer";
 import LineFitHint from "./LineFitHint";
 import ShortcutHint from "./ShortcutHint";
@@ -172,8 +173,9 @@ export default function DialogueViewer({
         </div>
       </div>
 
+      <AnimatePresence initial={false}>
       {editable && pending.length > 0 && (
-        <div className="pp-callout pp-callout-note items-center justify-between">
+        <motion.div key="pending" {...materialize} className="pp-callout pp-callout-note items-center justify-between">
           <p className="min-w-0 flex-1">
             {pending.length} {pending.length === 1 ? "line has" : "lines have"} changed since the video was made.
           </p>
@@ -186,8 +188,9 @@ export default function DialogueViewer({
             {busy ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
             Re-voice {pending.length === 1 ? "it" : `all ${pending.length}`}
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <ul className={`pp-scroll ${maxHeight} divide-y divide-line overflow-y-auto pr-1`}>
         {visible.length === 0 && <li className="py-8 text-center text-sm text-ink-muted">No lines match your search.</li>}
@@ -273,12 +276,12 @@ export default function DialogueViewer({
               <div className="flex shrink-0 flex-col gap-1">
                 {editable && !segment.needs_regeneration && (
                   <IconButton label="Hear this line" onClick={() => player.toggle("dub", segment, sources(segment))}>
-                    {player.playing === `dub:${segment.id}` ? <Pause size={14} /> : <Volume2 size={14} />}
+                    {player.playing === `dub:${segment.id}` ? <LevelBars size={14} /> : <Volume2 size={14} />}
                   </IconButton>
                 )}
                 {editable && sourceUrl && !segment.needs_regeneration && (
                   <IconButton label="Hear the original, then the dub" onClick={() => player.toggle("compare", segment, sources(segment))}>
-                    {player.playing === `compare:${segment.id}` ? <Pause size={14} /> : <ArrowLeftRight size={14} />}
+                    {player.playing === `compare:${segment.id}` ? <LevelBars size={14} /> : <ArrowLeftRight size={14} />}
                   </IconButton>
                 )}
                 {editable && !isEditing && (

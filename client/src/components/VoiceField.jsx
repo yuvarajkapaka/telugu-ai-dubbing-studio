@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { getVoiceLevel } from "../lib/voiceLevel";
 
 /**
  * Ambient background: a band of voice waves behind the page header.
@@ -6,6 +7,9 @@ import { useEffect, useRef } from "react";
  * `energy` (0-1) sets how lively the speech is: calm while idle, busy while
  * Telugu speech is being generated, settled when done. Changes ease in over
  * ~1s so state switches never jump. `accent` turns the lead wave yellow.
+ *
+ * While a line is playing (lib/voiceLevel), the waves swell with the actual
+ * voice and warm toward turmeric: the backdrop listens with you.
  *
  * Accessibility and cost: draws one still frame (no loop) when `paused`,
  * under prefers-reduced-motion, while the tab is hidden, or while the band
@@ -49,7 +53,7 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
     let height = 0;
     let t = 0;
     let last = performance.now();
-    const live = { energy: target.current.energy, accent: target.current.accent };
+    const live = { energy: target.current.energy, accent: target.current.accent, voice: 0 };
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -68,7 +72,7 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
       // to the left so they never run behind text. Phones: a quieter band below it.
       const wide = width >= 900;
       const mid = height * (wide ? 0.36 : 0.86);
-      const amp = height * (wide ? 0.08 + 0.22 * live.energy : 0.03 + 0.06 * live.energy);
+      const amp = height * (wide ? 0.08 + 0.22 * live.energy : 0.03 + 0.06 * live.energy) * (1 + 1.4 * live.voice);
       const fade = (r, g, b, a) => {
         if (!wide) return `rgba(${r}, ${g}, ${b}, ${a * 0.7})`;
         const grad = ctx.createLinearGradient(0, 0, width, 0);
@@ -98,11 +102,12 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
           else ctx.lineTo(x, y);
         }
         if (lead) {
-          const a = 0.18 + 0.5 * live.accent;
-          // Blend ink -> pasupu as the accent grows.
-          const r = Math.round(ir + (pr - ir) * live.accent);
-          const g = Math.round(ig + (pg - ig) * live.accent);
-          const b = Math.round(ib + (pb - ib) * live.accent);
+          const warm = Math.min(1, live.accent + live.voice);
+          const a = 0.18 + 0.5 * warm;
+          // Blend ink -> pasupu as the accent (or a playing voice) grows.
+          const r = Math.round(ir + (pr - ir) * warm);
+          const g = Math.round(ig + (pg - ig) * warm);
+          const b = Math.round(ib + (pb - ib) * warm);
           ctx.strokeStyle = fade(r, g, b, a);
           ctx.lineWidth = 2;
         } else {
@@ -120,6 +125,9 @@ export default function VoiceField({ energy = 0.35, accent = false, paused = fal
       const k = 1 - Math.exp(-dt * 2.5);
       live.energy += (target.current.energy - live.energy) * k;
       live.accent += (target.current.accent - live.accent) * k;
+      // The voice reacts fast going up and settles slower, like a VU meter.
+      const voice = getVoiceLevel();
+      live.voice += (voice - live.voice) * (1 - Math.exp(-dt * (voice > live.voice ? 22 : 6)));
       t += dt;
       draw();
       raf = requestAnimationFrame(frame);
