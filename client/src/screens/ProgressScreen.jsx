@@ -1,6 +1,5 @@
 import { motion } from "motion/react";
 import { Bell, BellRing } from "lucide-react";
-import WorkflowStepper from "../components/WorkflowStepper";
 import PipelineTracker from "../components/PipelineTracker";
 import { materialize } from "../pasupu/motion";
 
@@ -22,11 +21,10 @@ function NotifyToggle({ permission, onEnable }) {
   );
 }
 
-export default function ProgressScreen({ job, stepper, errorBanner, error, sourceUrl, videoName, language, onRetry, onCancel, cancelling, onReset, notify }) {
+export default function ProgressScreen({ job, errorBanner, error, sourceUrl, videoName, language, onRetry, onCancel, cancelling, onReset, notify }) {
   const isRunning = job.status === "running" || job.status === "queued";
   return (
     <motion.div {...materialize} className="space-y-6">
-      <WorkflowStepper currentStep={stepper.current} steps={stepper.steps} />
       {errorBanner}
       <div className="grid items-start gap-6 lg:grid-cols-12">
         <aside className="pp-card order-2 min-w-0 space-y-3 p-4 lg:order-1 lg:col-span-5">

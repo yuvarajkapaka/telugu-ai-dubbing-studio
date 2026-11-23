@@ -1,4 +1,6 @@
+import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle } from "lucide-react";
+import { iconSwap } from "../pasupu/motion";
 import { lineFit } from "../lib/pipeline";
 
 /**
@@ -15,7 +17,14 @@ export default function LineFitHint({ text, segment, rate, id }) {
       className={`pp-num inline-flex items-center gap-1 transition-colors duration-200 ${tooLong ? "font-semibold text-kumkum" : ""}`}
       title={tooLong ? "Shorten this line, or it will be rushed or cut to fit" : "Estimated speaking time"}
     >
-      {tooLong && <AlertTriangle size={12} aria-hidden="true" />}~{seconds.toFixed(1)}s / {slot.toFixed(1)}s slot
+      <AnimatePresence initial={false}>
+        {tooLong && (
+          <motion.span key="warn" {...iconSwap} className="flex" aria-hidden="true">
+            <AlertTriangle size={12} />
+          </motion.span>
+        )}
+      </AnimatePresence>
+      ~{seconds.toFixed(1)}s / {slot.toFixed(1)}s slot
       {tooLong && <span className="sr-only">: probably too long for its slot</span>}
     </span>
   );

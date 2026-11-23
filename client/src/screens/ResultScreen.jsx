@@ -1,18 +1,16 @@
 import { motion } from "motion/react";
-import WorkflowStepper from "../components/WorkflowStepper";
 import ResultsPlayer from "../components/ResultsPlayer";
 import DialogueViewer from "../components/DialogueViewer";
 import SpeakerRegistry from "../components/SpeakerRegistry";
 import { Notes } from "../components/PipelineTracker";
-import { materialize } from "../pasupu/motion";
+import { materialize, materializeAfter } from "../pasupu/motion";
 
-export default function ResultScreen({ job, stepper, errorBanner, outputUrl, sourceUrl, sourceLanguage, language, voices, actions, busy, onSeek, onNewDub, onSaveVoice }) {
+export default function ResultScreen({ job, errorBanner, outputUrl, sourceUrl, sourceLanguage, language, voices, actions, busy, onSeek, onNewDub, onSaveVoice }) {
   return (
     <motion.div {...materialize} className="space-y-6">
-      <WorkflowStepper currentStep={stepper.current} steps={stepper.steps} />
       {errorBanner}
       {outputUrl && <ResultsPlayer job={job} outputUrl={outputUrl} sourceUrl={sourceUrl} onNewDub={onNewDub} onSeek={onSeek} />}
-      <div className="grid items-start gap-6 lg:grid-cols-12">
+      <motion.div {...materializeAfter(0.08)} className="grid items-start gap-6 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-8">
           <DialogueViewer
             segments={job.segments}
@@ -32,7 +30,7 @@ export default function ResultScreen({ job, stepper, errorBanner, outputUrl, sou
           <SpeakerRegistry job={job} speakerRegistry={job.speaker_registry} voices={voices} onSaveVoice={onSaveVoice} />
           <Notes warnings={job.warnings} />
         </div>
-      </div>
+      </motion.div>
     </motion.div>
   );
 }

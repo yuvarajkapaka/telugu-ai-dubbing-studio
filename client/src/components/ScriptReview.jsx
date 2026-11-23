@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { AlertTriangle, ArrowRight, Ear, LoaderCircle, Pause, Play, RotateCcw, X } from "lucide-react";
 import { mediaUrl } from "../lib/api";
 import { changedLines, formatClock, languageCode, lineFit, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
-import { materialize } from "../pasupu/motion";
+import { materialize, materializeAfter } from "../pasupu/motion";
 import useLinePlayer from "../hooks/useLinePlayer";
 import LineFitHint from "./LineFitHint";
 import ShortcutHint from "./ShortcutHint";
@@ -156,7 +156,7 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
         </div>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-12">
+      <motion.div {...materializeAfter(0.08)} className="grid items-start gap-6 lg:grid-cols-12">
         <section className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-8" aria-labelledby="review-lines">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 id="review-lines" className="text-base font-bold">
@@ -283,7 +283,7 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
           </ul>
           {voices.length === 0 && <p className="pp-hint">Save a voice from a finished video to reuse it here.</p>}
         </aside>
-      </div>
+      </motion.div>
     </motion.div>
   );
 }

@@ -9,3 +9,4 @@
 @import "./tailwind.css";
 @import "./components.css" layer(components);
 @import "./motion.css" layer(utilities);
+@import "./ambient.css" layer(components);

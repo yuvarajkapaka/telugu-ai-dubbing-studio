@@ -4,6 +4,7 @@ import { AlertTriangle, X } from "lucide-react";
 import Navbar from "./components/Navbar";
 import SettingsModal from "./components/SettingsModal";
 import VoiceField from "./components/VoiceField";
+import WorkflowStepper from "./components/WorkflowStepper";
 import UploadScreen from "./screens/UploadScreen";
 import ProgressScreen from "./screens/ProgressScreen";
 import useApiHealth from "./hooks/useApiHealth";
@@ -161,11 +162,12 @@ export default function App() {
     </AnimatePresence>
   );
 
-  const shared = { job, stepper, errorBanner, sourceUrl, language, voices, actions, busy, onSeek: seekVideos };
+  const shared = { job, errorBanner, sourceUrl, language, voices, actions, busy, onSeek: seekVideos };
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-screen flex-col">
+      <div className="relative isolate flex min-h-screen flex-col">
+        <div className="pp-ambient" aria-hidden="true" />
         <Navbar
           activeTab={route.tab}
           hrefFor={hrefFor}
@@ -204,6 +206,12 @@ export default function App() {
 
                 {route.tab === "studio" && (
                   <motion.div key="studio" {...crossfade}>
+                    {/* Stays mounted while the screen below changes, so its progress animates. */}
+                    {studioScreen !== "upload" && (
+                      <div className="mb-6">
+                        <WorkflowStepper currentStep={stepper.current} steps={stepper.steps} />
+                      </div>
+                    )}
                     <AnimatePresence mode="wait" initial={false}>
                       {studioScreen === "upload" && (
                         <UploadScreen

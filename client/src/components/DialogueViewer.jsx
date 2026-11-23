@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeftRight, Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, RotateCcw, Search, Volume2, X } from "lucide-react";
-import { iconSwap } from "../pasupu/motion";
+import { iconSwap, materialize } from "../pasupu/motion";
 import { mediaUrl } from "../lib/api";
 import { formatClock, languageCode, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
 import useLinePlayer from "../hooks/useLinePlayer";
@@ -211,7 +211,7 @@ export default function DialogueViewer({
                   {speakerName(segment.speaker_id)}
                 </div>
                 {isEditing ? (
-                  <div className="space-y-2">
+                  <motion.div initial={materialize.initial} animate={materialize.animate} className="space-y-2">
                     <textarea
                       lang={lang}
                       autoFocus
@@ -260,7 +260,7 @@ export default function DialogueViewer({
                         <X size={14} />
                       </button>
                     </div>
-                  </div>
+                  </motion.div>
                 ) : (
                   <p lang={lang} className="text-[17px] font-medium leading-relaxed">
                     {segment.translated_text}

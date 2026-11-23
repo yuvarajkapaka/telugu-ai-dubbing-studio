@@ -1,13 +1,11 @@
 import { motion } from "motion/react";
-import WorkflowStepper from "../components/WorkflowStepper";
 import ScriptReview from "../components/ScriptReview";
 import { Notes } from "../components/PipelineTracker";
 import { materialize } from "../pasupu/motion";
 
-export default function ReviewScreen({ job, stepper, errorBanner, sourceUrl, voices, actions, busy, onSeek }) {
+export default function ReviewScreen({ job, errorBanner, sourceUrl, voices, actions, busy, onSeek }) {
   return (
     <motion.div {...materialize} className="space-y-6">
-      <WorkflowStepper currentStep={stepper.current} steps={stepper.steps} />
       {errorBanner}
       {sourceUrl && (
         <div className="pp-frame mx-auto max-w-xl rounded-xl">

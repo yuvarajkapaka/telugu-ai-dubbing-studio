@@ -31,6 +31,17 @@ export const materialize = {
   exit: { opacity: 0, y: -4, filter: "blur(2px)", transition: { duration: duration.fast, ease: ease.exit } },
 };
 
+/**
+ * `materialize`, arriving `delay` seconds later: for the secondary sections of
+ * a screen, so the eye lands on the headline first. Keep delays under ~0.15 s.
+ */
+export function materializeAfter(delay) {
+  return {
+    ...materialize,
+    animate: { ...materialize.animate, transition: { ...materialize.animate.transition, delay } },
+  };
+}
+
 /** Switching between views of the same page (tabs): opacity only, fast. */
 export const crossfade = {
   initial: { opacity: 0 },
