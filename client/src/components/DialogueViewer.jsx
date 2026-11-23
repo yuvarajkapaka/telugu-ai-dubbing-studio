@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeftRight, Check, Copy, LoaderCircle, Pause, Pencil, Play, RefreshCw, RotateCcw, Search, Volume2, X } from "lucide-react";
 import { iconSwap, materialize } from "../pasupu/motion";
+import { Spotlight } from "../pasupu/interactive";
 import { mediaUrl } from "../lib/api";
 import { formatClock, languageCode, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
 import useLinePlayer from "../hooks/useLinePlayer";
@@ -132,7 +133,7 @@ export default function DialogueViewer({
   const languageName = LANGUAGE_NAMES[sourceLanguage] || sourceLanguage?.toUpperCase();
 
   return (
-    <div className="pp-card space-y-4 p-5 sm:p-6">
+    <Spotlight className="pp-card space-y-4 p-5 sm:p-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 className="text-base font-bold">Transcript</h3>
@@ -297,6 +298,6 @@ export default function DialogueViewer({
           );
         })}
       </ul>
-    </div>
+    </Spotlight>
   );
 }

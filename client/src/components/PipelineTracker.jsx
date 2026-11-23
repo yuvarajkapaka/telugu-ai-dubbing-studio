@@ -11,6 +11,7 @@ import {
   speechProgress,
 } from "../lib/pipeline";
 import { iconSwap, listItem, materialize } from "../pasupu/motion";
+import { SpringNumber } from "../pasupu/interactive";
 
 function useElapsed(running) {
   const startRef = useRef(null);
@@ -173,16 +174,23 @@ export default function PipelineTracker({ job, error, onRetry, onCancel, cancell
   return (
     <div className="pp-card space-y-5 p-5 sm:p-6">
       <div className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h2 className="text-lg font-bold">
-            {/regenerat/i.test(job.stage || "") ? "Re-voicing your edits" : "Dubbing your video"}
-          </h2>
-          <p className="pp-num text-sm text-ink-muted">
-            {job.status === "queued" && job.queue_position > 1
-              ? `Waiting · ${job.queue_position - 1} ${job.queue_position === 2 ? "video" : "videos"} ahead`
-              : `${formatDuration(elapsed)} elapsed`}
-            {remaining != null && <span className="text-ink"> · ~{formatDuration(remaining)} left</span>}
-          </p>
+        <div className="flex items-end justify-between gap-4">
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="text-lg font-bold">
+              {/regenerat/i.test(job.stage || "") ? "Re-voicing your edits" : "Dubbing your video"}
+            </h2>
+            <p className="pp-num text-sm text-ink-muted">
+              {job.status === "queued" && job.queue_position > 1
+                ? `Waiting · ${job.queue_position - 1} ${job.queue_position === 2 ? "video" : "videos"} ahead`
+                : `${formatDuration(elapsed)} elapsed`}
+              {remaining != null && <span className="text-ink"> · ~{formatDuration(remaining)} left</span>}
+            </p>
+          </div>
+          {/* Glides between updates instead of jumping; the progressbar below carries the value for AT. */}
+          <span aria-hidden="true" className="font-display text-4xl leading-none font-extrabold tracking-tight">
+            <SpringNumber value={Math.round(job.progress || 0)} />
+            <span className="text-xl text-ink-muted">%</span>
+          </span>
         </div>
         <div
           className="pp-progress"

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { iconSwap, slide } from "../pasupu/motion";
+import { Magnetic } from "../pasupu/interactive";
 
 const LANGUAGES = [
   { value: "auto", label: "Detect automatically" },
@@ -152,6 +153,7 @@ export default function ConfigPanel({
       </div>
 
       <div className="space-y-2">
+        <Magnetic className="w-full" strength={4} disabled={blocked}>
         <button type="submit" disabled={blocked} className="pp-btn pp-btn-primary group w-full py-3 text-[15px]">
           <AnimatePresence mode="popLayout" initial={false}>
             {uploadProgress != null ? (
@@ -175,6 +177,7 @@ export default function ConfigPanel({
             )}
           </AnimatePresence>
         </button>
+        </Magnetic>
         {uploadProgress != null && (
           <div
             className="pp-progress"

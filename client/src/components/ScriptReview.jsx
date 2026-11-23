@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, Ear, LoaderCircle, Pause, Play, RotateCcw, X
 import { mediaUrl } from "../lib/api";
 import { changedLines, formatClock, languageCode, lineFit, speakerColor, speakerName, speakingRate } from "../lib/pipeline";
 import { materialize, materializeAfter } from "../pasupu/motion";
+import { Magnetic, Spotlight } from "../pasupu/interactive";
 import useLinePlayer from "../hooks/useLinePlayer";
 import LineFitHint from "./LineFitHint";
 import ShortcutHint from "./ShortcutHint";
@@ -137,11 +138,13 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
             <X size={15} />
             Cancel job
           </button>
-          <button type="button" onClick={approve} disabled={!canApprove} className="pp-btn pp-btn-primary flex-1 sm:flex-none">
-            {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
-            Generate voices
-            {!busy && <ArrowRight size={16} />}
-          </button>
+          <Magnetic className="flex-1 sm:flex-none" disabled={!canApprove}>
+            <button type="button" onClick={approve} disabled={!canApprove} className="pp-btn pp-btn-primary w-full">
+              {busy ? <LoaderCircle size={16} className="animate-spin" /> : null}
+              Generate voices
+              {!busy && <ArrowRight size={16} />}
+            </button>
+          </Magnetic>
         </div>
       </div>
 
@@ -157,7 +160,7 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
       )}
 
       <motion.div {...materializeAfter(0.08)} className="grid items-start gap-6 lg:grid-cols-12">
-        <section className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-8" aria-labelledby="review-lines">
+        <Spotlight as="section" className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-8" aria-labelledby="review-lines">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 id="review-lines" className="text-base font-bold">
               Lines
@@ -258,9 +261,9 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
               );
             })}
           </ul>
-        </section>
+        </Spotlight>
 
-        <aside className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-4" aria-labelledby="review-voices">
+        <Spotlight as="aside" className="pp-card min-w-0 space-y-3 p-5 sm:p-6 lg:col-span-4" aria-labelledby="review-voices">
           <div>
             <h3 id="review-voices" className="text-base font-bold">
               Voices
@@ -282,7 +285,7 @@ export default function ScriptReview({ job, voices = [], sourceUrl, onSaveLines,
             ))}
           </ul>
           {voices.length === 0 && <p className="pp-hint">Save a voice from a finished video to reuse it here.</p>}
-        </aside>
+        </Spotlight>
       </motion.div>
     </motion.div>
   );

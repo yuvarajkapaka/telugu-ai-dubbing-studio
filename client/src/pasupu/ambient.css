@@ -58,3 +58,35 @@
     display: none;
   }
 }
+
+/* ---------- Pointer spotlight (pasupu/interactive.jsx <Spotlight>) ----------
+ * A soft glow that follows the pointer inside a surface. JS only sets --mx/--my
+ * and data-lit; on touch screens and under reduced motion nothing is attached. */
+.pp-spotlight {
+  position: relative;
+  isolation: isolate;
+}
+.pp-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    380px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in oklch, var(--pp-pasupu) 11%, transparent),
+    transparent 70%
+  );
+  transition: opacity var(--pp-dur-base) var(--pp-ease-out);
+}
+.pp-spotlight[data-lit="true"]::before {
+  opacity: 1;
+}
+
+/* Hero word in any Indic script: subset fonts loaded only for these words. */
+.pp-script-word {
+  font-family: "Anek Telugu", "Anek Devanagari", "Anek Tamil", "Anek Kannada", "Anek Malayalam", "Anek Bangla",
+    "Anek Gujarati", "Anek Odia", "Anek Gurmukhi", var(--pp-font-sans);
+}

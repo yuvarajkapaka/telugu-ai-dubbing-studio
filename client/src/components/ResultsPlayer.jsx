@@ -4,6 +4,7 @@ import { Captions, ChevronDown, Download, Plus } from "lucide-react";
 import { mediaUrl } from "../lib/api";
 import { formatDuration } from "../lib/pipeline";
 import { crossfade, ease, materialize, slide } from "../pasupu/motion";
+import { CircleReveal, Magnetic } from "../pasupu/interactive";
 import Timeline from "./Timeline";
 
 const VIEWS = [
@@ -129,10 +130,12 @@ export default function ResultsPlayer({ job, outputUrl, sourceUrl, onNewDub, onS
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={outputUrl} download={`${language.toLowerCase()}-dubbed.mp4`} className="pp-btn pp-btn-primary flex-1 sm:flex-none">
-            <Download size={16} />
-            Download MP4
-          </a>
+          <Magnetic className="flex-1 sm:flex-none">
+            <a href={outputUrl} download={`${language.toLowerCase()}-dubbed.mp4`} className="pp-btn pp-btn-primary w-full">
+              <Download size={16} />
+              Download MP4
+            </a>
+          </Magnetic>
           <SubtitleMenu job={job} />
           <button type="button" onClick={onNewDub} className="pp-btn pp-btn-secondary flex-1 sm:flex-none">
             <Plus size={16} />
@@ -159,6 +162,8 @@ export default function ResultsPlayer({ job, outputUrl, sourceUrl, onNewDub, onS
         </div>
       )}
 
+      {/* The finished video unveils from the check's corner: once per result, keyed by version. */}
+      <CircleReveal key={outputUrl} origin="0px 0px">
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={`${activeView}-${outputUrl}`} {...crossfade}>
           {activeView === "split" ? (
@@ -173,6 +178,7 @@ export default function ResultsPlayer({ job, outputUrl, sourceUrl, onNewDub, onS
           )}
         </motion.div>
       </AnimatePresence>
+      </CircleReveal>
 
       <Timeline segments={job.segments} onSeek={onSeek} activeTime={time} />
     </motion.div>

@@ -1,9 +1,15 @@
 import { motion } from "motion/react";
 import { ease } from "../pasupu/motion";
+import { GraphemeMorph } from "../pasupu/interactive";
+import { nativeName } from "../lib/languages";
+import { languageCode } from "../lib/pipeline";
 
 /**
  * The page-load moment: eyebrow, headline words and copy rise in on a 60ms stagger,
  * then the marker wipes across "తెలుగు" like a subtitle appearing. Plays once per visit.
+ *
+ * The marked word is the chosen target language in its own script: picking
+ * Hindi re-forms it into "हिन्दी" cluster by cluster, and the marker resizes.
  */
 const container = { animate: { transition: { staggerChildren: 0.06, delayChildren: 0.05 } } };
 const rise = {
@@ -11,15 +17,16 @@ const rise = {
   animate: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.6, ease: ease.out } },
 };
 
-function MarkerReveal({ children }) {
+function MarkerReveal({ language }) {
+  const lang = languageCode(language) || "te";
   return (
-    <motion.span variants={rise} lang="te" className="pp-marker pp-marker-reveal">
-      {children}
+    <motion.span variants={rise} lang={lang} className="pp-marker pp-marker-reveal pp-script-word">
+      <GraphemeMorph text={nativeName(language)} lang={lang} />
     </motion.span>
   );
 }
 
-export default function Hero({ animate = true }) {
+export default function Hero({ animate = true, language = "Telugu" }) {
   const words = ["Any", "video,", "now", "in"];
   return (
     <motion.section
@@ -41,11 +48,11 @@ export default function Hero({ animate = true }) {
             </motion.span>{" "}
           </span>
         ))}
-        <MarkerReveal>తెలుగు</MarkerReveal>
+        <MarkerReveal language={language} />
       </h1>
       <motion.p variants={rise} className="max-w-2xl text-base leading-relaxed text-ink-muted">
-        Upload a clip and every speaker is re-voiced in natural Telugu, in their own voice, with the background music
-        kept.
+        Upload a clip and every speaker is re-voiced in natural {language}, in their own voice, with the background
+        music kept.
       </motion.p>
     </motion.section>
   );
