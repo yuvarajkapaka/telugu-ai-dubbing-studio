@@ -10,6 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 from app.config import Settings
+from app.indicf5_service import IndicF5Error
 from app.job_service import DubbingJob, DubbingJobService, JobStateError
 
 
@@ -32,6 +33,10 @@ class FakeTTS:
         self.fail_on = fail_on
         self.gate = gate
         self.last_metrics = {"device": "fake", "infer_time_s": 0.01}
+        self.engines: list[str] = []
+        self.native_requests: list[dict] = []
+        self.native_error: str | None = None
+        self.native_attempts = 0
 
     def synthesize(self, text, reference_audio, reference_transcript, output_path, target_duration=None, nfe_step=None):
         if self.gate is not None:
@@ -39,6 +44,24 @@ class FakeTTS:
         if self.fail_on and self.fail_on in text:
             raise RuntimeError("synthetic TTS failure")
         self.calls.append(text)
+        self.engines.append("indicf5")
+        self.last_metrics = {"device": "fake", "infer_time_s": 0.01}
+        write_tone(Path(output_path), 0.8)
+        return output_path
+
+    def synthesize_native(self, text, reference_audio, output_path, voices, gender="auto", target_duration=None):
+        if self.native_error:
+            self.native_attempts += 1
+            raise IndicF5Error(self.native_error)
+        if self.gate is not None:
+            self.gate.wait(5)
+        if self.fail_on and self.fail_on in text:
+            raise RuntimeError("synthetic TTS failure")
+        self.calls.append(text)
+        self.engines.append("native")
+        self.native_requests.append({"voices": voices, "gender": gender})
+        used = "male" if gender == "auto" else gender
+        self.last_metrics = {"device": "fake", "infer_time_s": 0.01, "engine": "native", "voice": voices[used], "gender": used}
         write_tone(Path(output_path), 0.8)
         return output_path
 
@@ -47,6 +70,18 @@ class FakeTTS:
 
     def release_worker(self):
         pass
+
+
+class FakeChecker:
+    """Scores takes from a script instead of running Whisper (default: every take passes)."""
+
+    def __init__(self, scores: list[float | None] | None = None):
+        self.scores = list(scores or [])
+        self.calls: list[str] = []
+
+    def score(self, audio_path, expected, target_language):
+        self.calls.append(Path(audio_path).name)
+        return (self.scores.pop(0) if self.scores else 1.0), "heard"
 
 
 class LifecycleTests(unittest.TestCase):
@@ -63,6 +98,9 @@ class LifecycleTests(unittest.TestCase):
         self.service = DubbingJobService(self.settings)
         self.tts = FakeTTS()
         self.service.tts_service = self.tts
+        self.settings.tts_takes_per_line = 3
+        self.checker = FakeChecker()
+        self.service.take_checker = self.checker
         self.render_calls: list[list] = []
 
         def fake_render(video, generated, output, level, background):
@@ -104,10 +142,12 @@ class LifecycleTests(unittest.TestCase):
             for i in range(3)
         ]
 
-    def make_job(self, review: bool) -> DubbingJob:
+    def make_job(self, review: bool, voice_engine: str | None = None) -> DubbingJob:
         upload = Path(self.tmp.name) / "upload.mp4"
         upload.write_bytes(b"video")
-        return self.service.create_job(upload, 0.0, "auto", require_review=review, video_name="clip.mp4")
+        return self.service.create_job(
+            upload, 0.0, "auto", require_review=review, video_name="clip.mp4", voice_engine=voice_engine,
+        )
 
     def wait_for(self, job, statuses, timeout=10):
         deadline = time.time() + timeout
@@ -247,6 +287,89 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(again.video_name, "clip.mp4")
         finally:
             restarted.executor.shutdown()
+
+    # --- several takes per line, clearest kept
+    def test_retakes_until_a_take_passes_the_speech_check(self):
+        self.checker.scores = [0.1, 0.9]  # line 0: babble, then clear; other lines pass first time
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.assertEqual(len(self.tts.calls), 4)
+        first = job.segments[0]["timing_attempts"][0]
+        self.assertEqual([t["score"] for t in first["takes"]], [0.1, 0.9])
+        self.assertEqual(first["speech_check_score"], 0.9)
+        self.assertFalse(any("may sound unclear" in w for w in job.warnings))
+        self.assertFalse(list(job.directory.glob("*take*")))
+
+    def test_keeps_best_take_and_warns_when_none_pass(self):
+        self.checker.scores = [0.3, 0.5, 0.2]
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        first = job.segments[0]["timing_attempts"][0]
+        self.assertEqual(len(first["takes"]), 3)
+        self.assertEqual(first["speech_check_score"], 0.5)
+        self.assertTrue(any(w.startswith("Line 1 may sound unclear") for w in job.warnings))
+
+    def test_unavailable_check_keeps_first_take(self):
+        self.checker.scores = [None, None, None]
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.assertEqual(len(self.tts.calls), 3)
+        self.assertFalse(any("may sound unclear" in w for w in job.warnings))
+
+    def test_single_take_setting_skips_the_check(self):
+        self.settings.tts_takes_per_line = 1
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.assertEqual(len(self.tts.calls), 3)
+        self.assertEqual(self.checker.calls, [])
+
+    # --- voice engines
+    def test_new_jobs_use_the_native_voice_by_default(self):
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.assertEqual(job.context["voice_engine"], "native")
+        self.assertEqual(self.tts.engines, ["native"] * 3)
+        request = self.tts.native_requests[0]
+        self.assertEqual(request["voices"]["male"], "te-IN-MohanNeural")
+        self.assertEqual(request["gender"], "auto")
+        attempt = job.segments[0]["timing_attempts"][0]
+        self.assertEqual(attempt["engine"], "native")
+        self.assertEqual(attempt["native_voice"], "te-IN-MohanNeural")
+        self.assertEqual(job.speaker_registry[0]["base_voice_used"], "male")
+
+    def test_indicf5_engine_can_be_chosen_per_job(self):
+        job = self.make_job(review=False, voice_engine="indicf5")
+        self.wait_for(job, {"completed"})
+        self.assertEqual(self.tts.engines, ["indicf5"] * 3)
+
+    def test_native_failure_falls_back_to_indicf5_once(self):
+        self.tts.native_error = "no internet"
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.assertEqual(self.tts.native_attempts, 1, "later lines skip the unreachable voice")
+        self.assertEqual(self.tts.engines, ["indicf5"] * 3)
+        self.assertEqual(sum("native Telugu voice was unavailable" in w for w in job.warnings), 1)
+
+    def test_base_voice_choice_marks_lines_and_is_used(self):
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        self.service.set_base_voices(job.job_id, {"speaker-1": "female"})
+        self.assertTrue(all(s.get("needs_regeneration") for s in job.segments))
+        with self.assertRaises(JobStateError):
+            self.service.set_base_voices(job.job_id, {"speaker-1": "robot"})
+        with self.assertRaises(JobStateError):
+            self.service.set_base_voices(job.job_id, {"speaker-9": "male"})
+        self.tts.native_requests.clear()
+        self.service.regenerate(job.job_id)
+        while job.status != "completed" or len(self.tts.native_requests) < 3:
+            time.sleep(0.02)
+        self.assertEqual({r["gender"] for r in self.tts.native_requests}, {"female"})
+
+    def test_jobs_from_before_engines_keep_indicf5(self):
+        job = self.make_job(review=False)
+        self.wait_for(job, {"completed"})
+        job.context.pop("voice_engine")
+        self.assertEqual(self.service._voice_engine(job), "indicf5")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import numpy as np
 
 from .config import Settings
 from .sync_service import estimate_telugu_duration
+from .take_check import with_terminal_punctuation
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class IndicF5TTSService:
         nfe_step: int | None = None,
     ) -> Path:
         self._validate_inputs(text, reference_audio_path, reference_transcript)
+        text = with_terminal_punctuation(text)
         model = self._get_model()
 
         if speed is None:
@@ -116,6 +118,39 @@ class IndicF5TTSService:
         except Exception as exc:
             raise IndicF5Error("IndicF5 speech generation failed.") from exc
 
+        return output_path
+
+    def synthesize_native(
+        self,
+        text: str,
+        reference_audio_path: Path,
+        output_path: Path,
+        voices: dict[str, str],
+        gender: str = "auto",
+        target_duration: float | None = None,
+    ) -> Path:
+        """Speak `text` with a native voice, converted to the reference speaker's timbre.
+
+        Runs in the isolated worker; `voices` maps "male"/"female" to edge-tts voices
+        and `gender` "auto" picks one from the reference's pitch.
+        """
+        if not text.strip():
+            raise IndicF5Error("Text is required.", 422)
+        if not reference_audio_path.is_file():
+            raise IndicF5Error("The reference audio file is empty or unavailable.", 422)
+        request = {
+            "engine": "native",
+            "text": with_terminal_punctuation(text),
+            "reference_audio_path": str(reference_audio_path),
+            "output_path": str(output_path),
+            "voices": voices,
+            "gender": gender,
+            "target_duration": target_duration,
+            "convert": self.settings.native_voice_conversion,
+            "tau": self.settings.native_voice_tau,
+        }
+        with self._inference_lock:
+            self.last_metrics = self._send_worker_request(request)
         return output_path
 
     @staticmethod

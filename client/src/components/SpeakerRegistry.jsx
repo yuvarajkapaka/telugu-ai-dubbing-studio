@@ -36,7 +36,13 @@ function SaveVoiceForm({ defaultName, onSave, onDone }) {
   );
 }
 
-export default function SpeakerRegistry({ job, speakerRegistry = [], voices = [], onSaveVoice }) {
+const BASE_VOICES = [
+  { value: "auto", label: "Auto" },
+  { value: "male", label: "Male" },
+  { value: "female", label: "Female" },
+];
+
+export default function SpeakerRegistry({ job, speakerRegistry = [], voices = [], onSaveVoice, onSetBaseVoice }) {
   const [saving, setSaving] = useState(null);
   const [saved, setSaved] = useState({});
   const [playing, setPlaying] = useState(null);
@@ -85,6 +91,26 @@ export default function SpeakerRegistry({ job, speakerRegistry = [], voices = []
                   {override ? ` · saved voice: ${override.name}` : lowQuality ? " · short voice sample, similarity may vary" : ""}
                 </p>
               </div>
+              {job?.voice_engine === "native" && (
+                <label className="flex items-center gap-1.5 text-xs text-ink-muted">
+                  <span className="sr-only">Base voice for {speakerName(entry.speaker_id)}</span>
+                  <select
+                    value={entry.base_voice || "auto"}
+                    disabled={!onSetBaseVoice}
+                    onChange={(event) => onSetBaseVoice?.(entry.speaker_id, event.target.value)}
+                    className="pp-field min-h-8 cursor-pointer py-1 text-xs"
+                    title="Which native voice this speaker's lines start from"
+                  >
+                    {BASE_VOICES.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.value === "auto" && entry.base_voice_used
+                          ? `Auto (${entry.base_voice_used})`
+                          : option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {job && hasSample && (
                 <button type="button" onClick={() => toggle(entry)} className="rounded-md p-1.5 text-ink-muted hover:bg-line hover:text-ink" aria-label={`Play ${speakerName(entry.speaker_id)} voice sample`}>
                   {playing === entry.speaker_id ? <Pause size={15} /> : <Play size={15} />}

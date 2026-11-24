@@ -79,6 +79,27 @@ class Settings(BaseSettings):
     # "bf16" runs the DiT on tensor cores (~2.4x faster on an RTX 4050, durations and
     # loudness match fp32); "fp32" is the reference. "fp16" produces noise: not offered.
     indicf5_precision: str = "bf16"
+    # IndicF5 takes of one line vary from clear to babble. Up to this many takes are
+    # generated; each is transcribed back with Whisper and the clearest one is kept.
+    # 1 (default) turns the check off. Off because Whisper medium could not tell clear
+    # Telugu takes from babble on a real clip (all scored 0-0.46) while the check took
+    # ~13 s per take on a 6 GB GPU; worth enabling with a stronger Telugu recogniser.
+    tts_takes_per_line: int = 1
+    # Stop generating takes once one scores this well (0..1 match with the intended
+    # text). Whisper misspells Indian languages, so a clear take rarely scores 1.0.
+    tts_take_pass_score: float = 0.6
+    # Voice engine for new jobs (the upload form can override it per job):
+    # "native"  - a native neural voice (Microsoft edge-tts, needs internet) speaks the
+    #             line and OpenVoice V2 converts it to the speaker's timbre. Clear words
+    #             on long lines; a looser match to the speaker than a direct clone.
+    # "indicf5" - IndicF5 clones the speaker directly. Closest voice when it works, but
+    #             with a foreign-language reference long lines can babble or drift.
+    # Languages without a native voice (Odia, Punjabi, Assamese) always use IndicF5.
+    tts_engine: str = "native"
+    # Convert native-voice lines to the speaker's timbre; off leaves the stock voice.
+    native_voice_conversion: bool = True
+    # OpenVoice conversion strength knob (its default 0.3).
+    native_voice_tau: float = 0.3
     indicf5_max_upload_bytes: int = 25 * 1024 * 1024
     indicf5_output_dir: Path = SERVER_DIR / "generated_audio"
 
@@ -160,6 +181,14 @@ class Settings(BaseSettings):
         value = value.strip().lower()
         if value not in {"fp32", "bf16"}:
             raise ValueError("indicf5_precision must be 'fp32' or 'bf16'")
+        return value
+
+    @field_validator("tts_engine")
+    @classmethod
+    def _known_engine(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"native", "indicf5"}:
+            raise ValueError("tts_engine must be 'native' or 'indicf5'")
         return value
 
     @property

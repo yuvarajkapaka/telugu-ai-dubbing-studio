@@ -62,6 +62,7 @@ export default function useJob() {
   const actions = {
     saveLines: (edits) => action("/segments", { method: "PATCH", json: { segments: edits } }),
     setVoices: (map) => action("/voices", { method: "PUT", json: { voices: map } }),
+    setBaseVoices: (map) => action("/base-voices", { method: "PUT", json: { voices: map } }),
     approve: () => action("/approve", { method: "POST" }),
     regenerate: (ids) => action("/regenerate", { method: "POST", json: { segment_ids: ids } }),
     cancel: async () => {

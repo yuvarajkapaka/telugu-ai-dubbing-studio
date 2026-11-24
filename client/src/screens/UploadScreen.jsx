@@ -39,6 +39,8 @@ export default function UploadScreen({ ref, form, onStart, targetLanguages, erro
             targetLanguage={form.options.targetLanguage}
             setTargetLanguage={(v) => form.setOption("targetLanguage", v)}
             targetLanguages={targetLanguages}
+            voiceEngine={form.options.voiceEngine}
+            setVoiceEngine={(v) => form.setOption("voiceEngine", v)}
             reviewFirst={form.options.reviewFirst}
             setReviewFirst={(v) => form.setOption("reviewFirst", v)}
             uploadProgress={form.uploadProgress}

@@ -4,6 +4,7 @@ import { formatBytes } from "../lib/pipeline";
 import { readStored, writeStored } from "../lib/storage";
 
 const REVIEW_KEY = "pasupu_review_first";
+const ENGINE_KEY = "pasupu_voice_engine";
 const ALLOWED = [".mp4", ".mov", ".mkv", ".webm"];
 
 /**
@@ -20,6 +21,7 @@ export default function useUploadForm({ maxUploadBytes, onError }) {
     backgroundLevel: 0.15,
     enableVisualLipsync: false,
     reviewFirst: readStored(REVIEW_KEY, "off") === "on",
+    voiceEngine: readStored(ENGINE_KEY, "native") === "indicf5" ? "indicf5" : "native",
   }));
 
   // Revoke the local preview when it is replaced or the app unmounts.
@@ -28,6 +30,7 @@ export default function useUploadForm({ maxUploadBytes, onError }) {
   const setOption = useCallback((key, value) => {
     setOptions((current) => ({ ...current, [key]: value }));
     if (key === "reviewFirst") writeStored(REVIEW_KEY, value ? "on" : "off");
+    if (key === "voiceEngine") writeStored(ENGINE_KEY, value);
   }, []);
 
   const selectFile = useCallback(
@@ -69,6 +72,7 @@ export default function useUploadForm({ maxUploadBytes, onError }) {
       form.append("original_audio_level", String(options.backgroundLevel));
       form.append("enable_visual_lipsync", String(options.enableVisualLipsync));
       form.append("review_before_voicing", String(options.reviewFirst));
+      form.append("voice_engine", options.voiceEngine);
       setUploadProgress(0);
       try {
         return await uploadWithProgress("/api/dubbing/jobs", form, setUploadProgress);

@@ -203,6 +203,20 @@ class WhisperTranscriptionService:
             segments=results,
         )
 
+    def transcribe_text(self, audio_path: Path, language: str | None) -> str:
+        """Plain text of a short clip, used to check generated speech."""
+        model = self._get_model()
+        segments, _ = model.transcribe(
+            str(audio_path),
+            language=language,
+            beam_size=5,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            # No temperature fallback: on babble it re-decodes up to 5 times (~13 s a take).
+            temperature=0.0,
+        )
+        return " ".join(str(segment.text).strip() for segment in segments).strip()
+
     @staticmethod
     def _fill_gaps(
         model: Any, audio: Any, results: list[TranscriptionSegmentResult], language: str

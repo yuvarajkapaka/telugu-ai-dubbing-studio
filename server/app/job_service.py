@@ -15,7 +15,14 @@ from typing import Any, Callable
 
 from .config import Settings
 from .demucs_service import DemucsError, separate_audio
-from .indicf5_service import MAX_SPEED, IndicF5TTSService
+from .indicf5_service import MAX_SPEED, IndicF5Error, IndicF5TTSService
+from .native_voice import (
+    BASE_VOICES,
+    NATIVE_PRESHORTEN_SPEEDUP,
+    engine_for,
+    estimated_native_seconds,
+    native_voices,
+)
 from .library_service import GlossaryStore, VoiceLibrary
 from .lipsync_service import VisualLipSyncService
 from .llm_service import LLMIntegrationError, LLMTranslationService, needs_script_fix
@@ -38,6 +45,7 @@ from .sync_service import (
     gated_vocals,
     trim_silence_wav,
 )
+from .take_check import TakeChecker
 from .transcription_service import WhisperTranscriptionService
 
 logger = logging.getLogger(__name__)
@@ -141,6 +149,7 @@ class DubbingJobService:
         self.settings = settings
         self.transcription_service = WhisperTranscriptionService(settings)
         self.tts_service = IndicF5TTSService(settings)
+        self.take_checker = TakeChecker(self.transcription_service)
         self.lipsync_service = VisualLipSyncService(settings)
         self.reference_selector = AutomaticReferenceSelector(settings)
         self.voice_library = VoiceLibrary(settings)
@@ -163,6 +172,7 @@ class DubbingJobService:
         target_language: str = "Telugu",
         require_review: bool | None = None,
         video_name: str | None = None,
+        voice_engine: str | None = None,
     ) -> DubbingJob:
         job_id = uuid.uuid4().hex
         directory = self.settings.job_output_dir / job_id
@@ -177,7 +187,11 @@ class DubbingJobService:
             video_name=(video_name or "")[:200] or None,
             original_audio_level=original_audio_level,
             require_review=self.settings.job_review_default if require_review is None else bool(require_review),
-            context={"video_file": target.name, "requested_source_language": source_language},
+            context={
+                "video_file": target.name,
+                "requested_source_language": source_language,
+                "voice_engine": engine_for(voice_engine or self.settings.tts_engine, target_language),
+            },
         )
         with self.lock:
             self.jobs[job_id] = job
@@ -302,6 +316,31 @@ class DubbingJobService:
                 for segment in job.segments:
                     if segment.get("speaker_id") in changed:
                         segment["needs_regeneration"] = True
+            self._touch(job)
+            self._persist(job)
+        return job
+
+    def set_base_voices(self, job_id: str, choices: dict[str, str]) -> DubbingJob:
+        """Pick the native voice ("auto", "male", "female") a speaker's lines start from."""
+        job = self._require(job_id)
+        if job.status not in EDITABLE_STATUSES:
+            raise JobStateError("Voices can be changed while the script is waiting for review or after the job completes.")
+        entries = {entry["speaker_id"]: entry for entry in job.speaker_registry}
+        for speaker, choice in choices.items():
+            if speaker not in entries:
+                raise JobStateError(f"Speaker {speaker!r} does not exist in this job.", 422)
+            if choice not in BASE_VOICES:
+                raise JobStateError(f"Voice must be one of {', '.join(BASE_VOICES)}.", 422)
+        with self.lock:
+            for speaker, choice in choices.items():
+                if (entries[speaker].get("base_voice") or "auto") == choice:
+                    continue
+                entries[speaker]["base_voice"] = choice
+                if job.status == "completed":
+                    for segment in job.segments:
+                        if segment.get("speaker_id") == speaker:
+                            segment["needs_regeneration"] = True
+            job.segments = list(job.segments)
             self._touch(job)
             self._persist(job)
         return job
@@ -602,6 +641,7 @@ class DubbingJobService:
 
     def _phase_regenerate(self, job: DubbingJob, segment_ids: list[int]) -> None:
         started = time.perf_counter()
+        job.context.pop("native_unavailable", None)  # retry the native voice each run
         references = self._references(job)
         translator = self._translator(job)
         ordered = sorted(job.segments, key=lambda s: float(s["start"]))
@@ -717,6 +757,7 @@ class DubbingJobService:
                     "speech_generation_status": "pending",
                     "timing_warnings": [],
                     "voice_id": None,
+                    "base_voice": "auto",
                 }
                 for entry in selection.registry
             ],
@@ -849,6 +890,7 @@ class DubbingJobService:
         missing = self._missing_speakers(job)
         if missing:
             raise SpeakerReferenceError("No voice reference is available for " + ", ".join(missing) + ".")
+        job.context.pop("native_unavailable", None)  # retry the native voice each run
         references = self._references(job)
         translator = self._translator(job)
         ordered = sorted(job.segments, key=lambda s: float(s["start"]))
@@ -893,30 +935,21 @@ class DubbingJobService:
         max_translation_retries = 0 if segment.get("edited") else 1
         # (path, fitted duration, time-stretched, text that produced it)
         best: tuple[Path, float, bool, str] | None = None
+        chosen: dict[str, Any] | None = None  # attempt record behind `best`
         attempts: list[dict[str, Any]] = []
         inits: list[float] = []
         infers: list[float] = []
         sid = int(segment["id"])
 
         for attempt in range(max_translation_retries + 1):
-            raw_output = job.directory / f"segment-{sid:04d}-attempt-{attempt}-raw.wav"
             trimmed_output = job.directory / f"segment-{sid:04d}-attempt-{attempt}.wav"
-            self.tts_service.synthesize(
-                segment["translated_text"],
-                reference_audio,
-                reference_transcript,
-                raw_output,
-                target_duration=slot,
-                nfe_step=steps,
-            )
-            last_meta = getattr(self.tts_service, "last_metrics", {})
-            init_s = float(last_meta.get("init_time_s", 0.0))
-            infer_s = float(last_meta.get("infer_time_s", 0.0))
-            if init_s > 0:
-                inits.append(init_s)
-            infers.append(infer_s)
-
-            trim_silence_wav(raw_output, trimmed_output, thresh_db=-40.0)
+            take = self._best_take(job, segment, attempt, reference_audio, reference_transcript, slot, steps)
+            inits.extend(take["inits"])
+            infers.extend(take["infers"])
+            last_meta = take["meta"]
+            init_s = sum(take["inits"])
+            infer_s = sum(take["infers"])
+            shutil.copyfile(take["path"], trimmed_output)
             trimmed_dur = probe_duration(trimmed_output)
 
             timed_output = job.directory / f"timed-segment-{sid:04d}-attempt-{attempt}.wav"
@@ -940,11 +973,17 @@ class DubbingJobService:
                 "indicf5_infer_seconds": infer_s,
                 "speed_applied": float(last_meta.get("speed_applied", 1.0)),
                 "nfe_step": steps,
+                "engine": last_meta.get("engine", "indicf5"),
+                "native_voice": last_meta.get("voice"),
+                "native_rate_percent": last_meta.get("rate_percent"),
+                "takes": take["takes"],
+                "speech_check_score": take["score"],
             }
             if fitted_dur >= 0.2:
                 attempts.append(attempt_record)
                 if best is None or fitted_dur < best[1]:
                     best = (timed_output, fitted_dur, stretched, segment["translated_text"])
+                    chosen = attempt_record
                 if fitted_dur <= slot * 1.02:
                     break
             else:
@@ -982,6 +1021,14 @@ class DubbingJobService:
                 break
             segment["translated_text"] = new_text
             self._ensure_native_script(job, translator, [segment])
+
+        chosen_score = chosen.get("speech_check_score") if chosen else None
+        if chosen_score is not None and chosen_score < self.settings.tts_take_pass_score:
+            self._warn(
+                job,
+                f"Line {sid + 1} may sound unclear: none of {len(chosen['takes'])} voice takes "
+                f"passed the speech check (best {chosen_score:.2f}). Try editing or regenerating it.",
+            )
 
         if best is None:
             fallback_wav = job.directory / f"segment-{sid:04d}-attempt-0.wav"
@@ -1034,6 +1081,122 @@ class DubbingJobService:
             "translated_text": segment["translated_text"],
         }
         return report, {"inits": inits, "infers": infers}
+
+    def _best_take(
+        self,
+        job: DubbingJob,
+        segment: dict[str, Any],
+        attempt: int,
+        reference_audio: Path,
+        reference_transcript: str,
+        slot: float,
+        steps: int,
+    ) -> dict[str, Any]:
+        """Generate up to `tts_takes_per_line` takes of the line and keep the clearest.
+
+        Each silence-trimmed take is transcribed back and scored against the text;
+        generation stops at the first take that passes. With one take (or when the
+        check cannot run) the first usable take is kept, as before.
+        """
+        sid = int(segment["id"])
+        text = segment["translated_text"]
+        max_takes = max(1, int(self.settings.tts_takes_per_line))
+        takes: list[dict[str, Any]] = []
+        best: dict[str, Any] | None = None
+        inits: list[float] = []
+        infers: list[float] = []
+        meta: dict[str, Any] = {}
+
+        for index in range(max_takes):
+            if index:
+                self._checkpoint(job)
+            raw = job.directory / f"segment-{sid:04d}-attempt-{attempt}-take-{index}-raw.wav"
+            trimmed = job.directory / f"segment-{sid:04d}-attempt-{attempt}-take-{index}.wav"
+            self._voice_line(job, segment, text, reference_audio, reference_transcript, raw, slot, steps)
+            meta = dict(getattr(self.tts_service, "last_metrics", {}) or {})
+            init_s = float(meta.get("init_time_s", 0.0))
+            if init_s > 0:
+                inits.append(init_s)
+            infers.append(float(meta.get("infer_time_s", 0.0)))
+            trim_silence_wav(raw, trimmed, thresh_db=-40.0)
+
+            score: float | None = None
+            heard = ""
+            if max_takes > 1:
+                score, heard = self.take_checker.score(trimmed, text, job.target_language)
+            record = {"take": index, "score": score, "heard": heard[:200]}
+            takes.append(record)
+            ranked = -1.0 if score is None else score
+            if best is None or ranked > best["ranked"]:
+                best = {"path": trimmed, "ranked": ranked, "score": score, "meta": meta}
+            if score is None or score >= self.settings.tts_take_pass_score:
+                break
+
+        assert best is not None
+        if len(takes) > 1:
+            logger.info(
+                "Segment %s: %d takes, scores %s, kept %s",
+                sid, len(takes), [t["score"] for t in takes], best["path"].name,
+            )
+        return {
+            "path": best["path"],
+            "score": best["score"],
+            "meta": best["meta"],
+            "takes": takes,
+            "inits": inits,
+            "infers": infers,
+        }
+
+    def _voice_engine(self, job: DubbingJob) -> str:
+        # Jobs made before engines existed keep the IndicF5 voice they were dubbed with.
+        return engine_for(job.context.get("voice_engine", "indicf5"), job.target_language)
+
+    def _voice_line(
+        self,
+        job: DubbingJob,
+        segment: dict[str, Any],
+        text: str,
+        reference_audio: Path,
+        reference_transcript: str,
+        output: Path,
+        slot: float,
+        steps: int,
+    ) -> None:
+        """Generate one take with the job's voice engine (IndicF5 when native fails)."""
+        if self._voice_engine(job) == "native" and not job.context.get("native_unavailable"):
+            try:
+                self.tts_service.synthesize_native(
+                    text,
+                    reference_audio,
+                    output,
+                    native_voices(job.target_language) or {},
+                    gender=self._base_voice(job, segment.get("speaker_id")),
+                    target_duration=slot,
+                )
+                # Shown next to "auto" so the reviewer sees which voice pitch picked.
+                used = (getattr(self.tts_service, "last_metrics", {}) or {}).get("gender")
+                for entry in job.speaker_registry:
+                    if entry.get("speaker_id") == segment.get("speaker_id") and used:
+                        entry["base_voice_used"] = used
+                return
+            except IndicF5Error as exc:
+                # Usually no internet: edge-tts is a cloud voice. Finish the run with IndicF5.
+                job.context["native_unavailable"] = True
+                logger.warning("Native voice failed for line %s: %s", segment.get("id"), exc)
+                self._warn(
+                    job,
+                    f"The native {job.target_language} voice was unavailable ({exc}); "
+                    "the remaining lines use the cloned IndicF5 voice.",
+                )
+        self.tts_service.synthesize(
+            text, reference_audio, reference_transcript, output, target_duration=slot, nfe_step=steps,
+        )
+
+    @staticmethod
+    def _base_voice(job: DubbingJob, speaker_id: str | None) -> str:
+        entry = next((e for e in job.speaker_registry if e.get("speaker_id") == speaker_id), None)
+        choice = (entry or {}).get("base_voice") or "auto"
+        return choice if choice in BASE_VOICES else "auto"
 
     def _render_and_finish(
         self,
@@ -1190,17 +1353,23 @@ class DubbingJobService:
         references: dict[str, Any],
     ) -> int:
         candidates: list[dict[str, Any]] = []
+        native = self._voice_engine(job) == "native"
         for segment in translated:
             reference = references.get(segment["speaker_id"])
             if reference is None:
                 continue
-            needed = self.tts_service.required_speed(
-                segment["translated_text"],
-                reference.audio_path,
-                reference.transcript,
-                segment["slot_duration"],
-            )
-            if needed > PRESHORTEN_SPEED_THRESHOLD:
+            if native:
+                needed = estimated_native_seconds(segment["translated_text"]) / max(0.05, segment["slot_duration"])
+                threshold = NATIVE_PRESHORTEN_SPEEDUP
+            else:
+                needed = self.tts_service.required_speed(
+                    segment["translated_text"],
+                    reference.audio_path,
+                    reference.transcript,
+                    segment["slot_duration"],
+                )
+                threshold = PRESHORTEN_SPEED_THRESHOLD
+            if needed > threshold:
                 budget = compute_speech_budget(segment["slot_duration"])
                 candidates.append({
                     "id": segment["id"],

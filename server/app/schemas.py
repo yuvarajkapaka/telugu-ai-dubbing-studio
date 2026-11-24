@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -61,6 +63,8 @@ class DubbingJobResponse(BaseModel):
     video_name: str | None = None
     require_review: bool = False
     voice_overrides: dict[str, str] = Field(default_factory=dict)
+    # "native" (native voice + conversion) or "indicf5" (direct clone).
+    voice_engine: str = "indicf5"
     queue_position: int = 0
     version: int = 0
     subtitles_url: str | None = None
@@ -94,6 +98,11 @@ class SegmentEditRequest(BaseModel):
 class VoiceOverrideRequest(BaseModel):
     # speaker_id -> saved voice_id, or null to use the voice found in the video
     voices: dict[str, str | None]
+
+
+class BaseVoiceRequest(BaseModel):
+    # speaker_id -> "auto" (by pitch), "male" or "female" native voice
+    voices: dict[str, Literal["auto", "male", "female"]]
 
 
 class RegenerateRequest(BaseModel):

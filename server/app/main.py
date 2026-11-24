@@ -37,6 +37,7 @@ from .schemas import (
     TranslationRequest,
     TranslationResponse,
     VoiceOverrideRequest,
+    BaseVoiceRequest,
 )
 from .subtitles import to_srt, to_vtt
 from .transcription_service import TranscriptionError
@@ -226,6 +227,7 @@ def _job_response(job) -> DubbingJobResponse:
         video_name=getattr(job, "video_name", None),
         require_review=getattr(job, "require_review", False),
         voice_overrides=getattr(job, "voice_overrides", {}),
+        voice_engine=(getattr(job, "context", None) or {}).get("voice_engine", "indicf5"),
         queue_position=dubbing_job_service.queue_position(job) if hasattr(job, "directory") else 0,
         version=version,
         subtitles_url=f"/api/dubbing/jobs/{job.job_id}/subtitles" if job.segments else None,
@@ -446,7 +448,10 @@ async def create_dubbing_job(
     original_audio_level: float = Form(0.15),
     enable_visual_lipsync: bool = Form(False),
     review_before_voicing: bool | None = Form(None),
+    voice_engine: str | None = Form(None),
 ) -> DubbingJobResponse:
+    if voice_engine is not None and voice_engine.strip().lower() not in {"native", "indicf5", ""}:
+        raise HTTPException(status_code=422, detail="Voice engine must be 'native' or 'indicf5'.")
     video_extension = _require_extension(video, SUPPORTED_VIDEO_EXTENSIONS, "Unsupported video format. Use MP4, MOV, MKV, or WebM.")
     if not 0 <= original_audio_level <= 1:
         raise HTTPException(status_code=422, detail="Background audio level must be between 0 and 1.")
@@ -472,6 +477,7 @@ async def create_dubbing_job(
             target_language=target,
             require_review=review_before_voicing,
             video_name=Path(video.filename or "").name or None,
+            voice_engine=(voice_engine or "").strip().lower() or None,
         )
         return _job_response(job)
     except OSError as exc:
@@ -520,6 +526,15 @@ async def edit_dubbing_segments(job_id: str, request: SegmentEditRequest) -> Dub
 async def set_dubbing_voices(job_id: str, request: VoiceOverrideRequest) -> DubbingJobResponse:
     try:
         job = dubbing_job_service.set_voice_overrides(job_id, request.voices)
+    except JobStateError as exc:
+        raise _state_error(exc) from exc
+    return _job_response(job)
+
+
+@app.put("/api/dubbing/jobs/{job_id}/base-voices", response_model=DubbingJobResponse)
+async def set_dubbing_base_voices(job_id: str, request: BaseVoiceRequest) -> DubbingJobResponse:
+    try:
+        job = dubbing_job_service.set_base_voices(job_id, request.voices)
     except JobStateError as exc:
         raise _state_error(exc) from exc
     return _job_response(job)

@@ -106,6 +106,16 @@ def main() -> None:
     for line in sys.stdin:
         try:
             request = json.loads(line)
+            if request.get("engine") == "native":
+                import native_voice_worker
+
+                with redirect_stdout(sys.stderr):
+                    result = native_voice_worker.synthesize(request, device)
+                output_path = Path(request["output_path"])
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                sf.write(output_path, normalize_audio(result["audio"]), samplerate=24_000, format="WAV", subtype="PCM_16")
+                print(json.dumps({"ok": True, "init_time_s": 0.0, "device": device, **result["meta"]}), flush=True)
+                continue
             requested_args = (
                 request["model_id"],
                 request.get("cache_dir"),

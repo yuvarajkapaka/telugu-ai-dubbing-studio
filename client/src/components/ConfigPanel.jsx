@@ -20,7 +20,17 @@ const MUSIC_LEVELS = [
   { label: "High", value: 0.25 },
 ];
 
+const VOICE_ENGINES = [
+  { label: "Clear voice", value: "native" },
+  { label: "Direct clone", value: "indicf5" },
+];
+
+// Target languages with a native voice; the rest always use the direct clone.
+const NATIVE_LANGUAGES = ["Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "Marathi", "Bengali", "Gujarati"];
+
 export default function ConfigPanel({
+  voiceEngine = "native",
+  setVoiceEngine = () => {},
   sourceLanguage,
   setSourceLanguage,
   targetLanguage,
@@ -85,6 +95,35 @@ export default function ConfigPanel({
           ))}
         </select>
       </div>
+
+      <fieldset className="space-y-1.5">
+        <legend className="pp-label mb-1.5">Voice</legend>
+        <div className="pp-segmented" role="radiogroup" aria-label="Voice engine">
+          {VOICE_ENGINES.map((engine) => {
+            const selected = voiceEngine === engine.value;
+            return (
+              <button
+                key={engine.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={disabled}
+                onClick={() => setVoiceEngine(engine.value)}
+              >
+                {selected && <motion.span layoutId="voice-engine" transition={slide} className="pp-segmented-pill" />}
+                <span>{engine.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="pp-hint">
+          {!NATIVE_LANGUAGES.includes(targetLanguage)
+            ? `${targetLanguage} has no native voice yet, so the direct clone is used.`
+            : voiceEngine === "native"
+              ? `A native ${targetLanguage} voice speaks each line, then it is shifted toward the original speaker's voice. Clearest words; needs internet.`
+              : "Copies the original speaker's voice directly. Closest match, but long lines can come out garbled."}
+        </p>
+      </fieldset>
 
       <fieldset className="space-y-1.5">
         <legend className="pp-label mb-1.5">Background music and sound</legend>

@@ -27,7 +27,13 @@ export default function ResultScreen({ ref, job, errorBanner, outputUrl, sourceU
           />
         </div>
         <div className="min-w-0 space-y-6 lg:col-span-4">
-          <SpeakerRegistry job={job} speakerRegistry={job.speaker_registry} voices={voices} onSaveVoice={onSaveVoice} />
+          <SpeakerRegistry
+            job={job}
+            speakerRegistry={job.speaker_registry}
+            voices={voices}
+            onSaveVoice={onSaveVoice}
+            onSetBaseVoice={busy ? null : (speakerId, choice) => actions.setBaseVoices({ [speakerId]: choice })}
+          />
           <Notes warnings={job.warnings} />
         </div>
       </motion.div>
