@@ -81,3 +81,6 @@ desktop.ini
 # Playwright
 client/playwright-report/
 client/test-results/
+
+# Generated motion audit reports
+motion-audits/
