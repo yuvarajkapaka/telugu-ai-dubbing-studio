@@ -84,7 +84,8 @@ export default function SpeakerRegistry({ job, speakerRegistry = [], voices = []
               >
                 {speakerName(entry.speaker_id).replace(/\D/g, "") || index + 1}
               </span>
-              <div className="min-w-0 flex-1">
+              {/* min width: in the narrow side column the voice picker wraps below instead of squeezing this */}
+              <div className="min-w-[10rem] flex-1">
                 <p className="text-sm font-semibold">{speakerName(entry.speaker_id)}</p>
                 <p className="pp-hint">
                   {count} {count === 1 ? "line" : "lines"}
