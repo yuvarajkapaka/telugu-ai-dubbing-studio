@@ -5,6 +5,7 @@ import { mediaUrl } from "../lib/api";
 import { formatDuration } from "../lib/pipeline";
 import { crossfade, ease, materialize, slide } from "../pasupu/motion";
 import { CircleReveal, Magnetic } from "../pasupu/interactive";
+import { CropMarks } from "../pasupu/graphics";
 import Timeline from "./Timeline";
 
 const VIEWS = [
@@ -32,14 +33,17 @@ function Player({ src, label, highlight, onTime }) {
           {label}
         </figcaption>
       )}
-      <div className="pp-frame">
-        <video
-          src={src}
-          controls
-          playsInline
-          onTimeUpdate={(event) => onTime?.(event.currentTarget.currentTime)}
-          className="aspect-video max-h-[520px] w-full object-contain"
-        />
+      <div className="relative">
+        <CropMarks gap={8} size={14} />
+        <div className="pp-frame">
+          <video
+            src={src}
+            controls
+            playsInline
+            onTimeUpdate={(event) => onTime?.(event.currentTarget.currentTime)}
+            className="aspect-video max-h-[520px] w-full object-contain"
+          />
+        </div>
       </div>
     </figure>
   );

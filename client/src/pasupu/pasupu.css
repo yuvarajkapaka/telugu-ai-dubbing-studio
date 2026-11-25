@@ -10,3 +10,4 @@
 @import "./components.css" layer(components);
 @import "./motion.css" layer(utilities);
 @import "./ambient.css" layer(components);
+@import "./graphics.css" layer(components);

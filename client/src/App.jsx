@@ -13,6 +13,8 @@ import useJob from "./hooks/useJob";
 import useJobTitle from "./hooks/useJobTitle";
 import useUploadForm from "./hooks/useUploadForm";
 import { crossfade, materialize } from "./pasupu/motion";
+import { ScriptRibbon } from "./pasupu/graphics";
+import { NATIVE_NAMES } from "./lib/languages";
 import { currentStepIndex, pipelineSteps } from "./lib/pipeline";
 import { API, apiFetch, mediaUrl } from "./lib/api";
 import { formatRoute } from "./lib/route";
@@ -271,9 +273,15 @@ export default function App() {
 
         <SettingsModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} apiHealth={apiHealth} apiUrl={API} />
 
-        <footer className="border-t border-line py-5 text-xs text-ink-muted">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 sm:px-6">
-            <span>
+        <footer className="mt-10 border-t border-line text-xs text-ink-muted">
+          <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
+            <ScriptRibbon names={NATIVE_NAMES} active={language} className="text-lg sm:text-xl" />
+          </div>
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
+            <span className="inline-flex items-center gap-2">
+              <span lang="te" className="flex h-5 w-5 items-center justify-center rounded bg-pasupu pt-px text-[11px] font-bold text-on-pasupu">
+                తె
+              </span>
               Telugu Dub Studio · AI video dubbing into <span lang="te">తెలుగు</span> and 10 more Indian languages
             </span>
             <button

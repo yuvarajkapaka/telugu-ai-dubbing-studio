@@ -72,7 +72,7 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
             if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false);
           }}
           onDrop={handleDrop}
-          className={`group relative flex cursor-pointer flex-col items-center justify-center rounded-xl px-6 py-10 text-center transition-colors duration-200 ${
+          className={`group relative flex min-h-72 cursor-pointer flex-col items-center justify-center rounded-xl px-6 py-12 text-center transition-colors duration-200 ${
             dragging ? "bg-pasupu-soft" : "bg-sunken/60 hover:bg-sunken"
           }`}
         >
@@ -95,9 +95,14 @@ export default function UploadZone({ video, onFileSelect, onClear, disabled, sou
           <motion.span
             animate={{ y: dragging ? -4 : 0, scale: dragging ? 1.06 : 1 }}
             transition={{ type: "spring", duration: 0.35, bounce: 0 }}
-            className="relative mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-night text-pasupu"
+            className="pp-screen relative mb-4 flex h-20 w-32 items-center justify-center rounded-xl text-pasupu"
           >
-            <UploadCloud size={22} />
+            {/* A film frame with perforations: the "video" the upload arrow carries. */}
+            <span className="pp-perfs absolute inset-x-0 top-1" />
+            <span className="pp-perfs absolute inset-x-0 bottom-1" />
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-pasupu text-on-pasupu">
+              <UploadCloud size={18} strokeWidth={2.25} />
+            </span>
           </motion.span>
           <span className="relative text-[15px] font-semibold">{dragging ? "Release to add it" : "Drop your video here"}</span>
           <span className="relative mt-1 text-sm text-ink-muted">

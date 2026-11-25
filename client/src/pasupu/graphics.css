@@ -1,0 +1,182 @@
+/*
+ * Pasupu — graphic language. Film-production motifs drawn in CSS:
+ *   crop / registration marks, film perforations, step numerals, outlined
+ *   script watermarks and the voice waveform. All static; colours from tokens,
+ *   so light and dark themes come for free.
+ */
+
+/* ---------- Crop marks: four L-shaped corner ticks outside a frame ----------
+ *   <div class="relative"> … <span class="pp-cropmarks" aria-hidden="true"></span></div>
+ * --pp-crop-gap sets how far outside the frame they sit, --pp-crop-size their length. */
+.pp-cropmarks {
+  --pp-crop-gap: 10px;
+  --pp-crop-size: 14px;
+  --pp-crop-color: color-mix(in oklch, var(--pp-ink) 35%, transparent);
+  position: absolute;
+  inset: calc(var(--pp-crop-gap) * -1);
+  pointer-events: none;
+  background:
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) top left / var(--pp-crop-size) 1px,
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) top left / 1px var(--pp-crop-size),
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) top right / var(--pp-crop-size) 1px,
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) top right / 1px var(--pp-crop-size),
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) bottom left / var(--pp-crop-size) 1px,
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) bottom left / 1px var(--pp-crop-size),
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) bottom right / var(--pp-crop-size) 1px,
+    linear-gradient(var(--pp-crop-color), var(--pp-crop-color)) bottom right / 1px var(--pp-crop-size);
+  background-repeat: no-repeat;
+}
+
+/* ---------- Step numeral: "01" in mono with a hairline running to the edge ---------- */
+.pp-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pp-step-num {
+  font-family: var(--pp-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--pp-on-pasupu);
+  background: var(--pp-pasupu);
+  border-radius: var(--pp-radius-sm);
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.pp-step-title {
+  font-size: 15px;
+  font-weight: 700;
+  font-stretch: var(--pp-stretch-display);
+}
+.pp-step::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, var(--pp-line), transparent);
+}
+
+/* ---------- Outlined script watermark behind page headers ---------- */
+.pp-watermark {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--pp-font-telugu);
+  font-weight: 800;
+  line-height: 0.8;
+  color: transparent;
+  -webkit-text-stroke: 1.5px color-mix(in oklch, var(--pp-ink) 14%, transparent);
+}
+
+/* ---------- Film perforations: a row of rounded holes, for strips and frames ---------- */
+.pp-perfs {
+  height: 10px;
+  background-image: radial-gradient(4.5px 3px at 50% 50%, var(--pp-perf-hole, rgba(255, 255, 255, 0.16)) 95%, transparent);
+  background-size: 14px 100%;
+  background-repeat: repeat-x;
+  -webkit-mask: linear-gradient(to right, transparent, black 12px, black calc(100% - 12px), transparent);
+  mask: linear-gradient(to right, transparent, black 12px, black calc(100% - 12px), transparent);
+}
+
+/* ---------- Night "screen": the dark frame used by the hero card and posters ---------- */
+.pp-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--pp-radius-lg);
+  background:
+    radial-gradient(120% 80% at 70% 0%, color-mix(in oklch, var(--pp-pasupu) 16%, transparent), transparent 60%),
+    radial-gradient(90% 70% at 0% 100%, rgba(255, 255, 255, 0.05), transparent 70%),
+    var(--pp-night);
+  color: var(--pp-on-night);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06) inset, var(--pp-shadow-pop);
+}
+/* Scan lines, barely there: reads as a screen, not a flat box. */
+.pp-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px);
+}
+
+/* Subtitle line on a screen: the target-language line sits on a turmeric marker. */
+.pp-subtitle {
+  display: inline;
+  padding: 0.12em 0.4em;
+  border-radius: 6px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  background: var(--pp-pasupu);
+  color: var(--pp-on-pasupu);
+  font-weight: 700;
+}
+.pp-subtitle-source {
+  color: var(--pp-on-night-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklch, var(--pp-pasupu) 70%, transparent);
+  text-decoration-thickness: 1.5px;
+}
+
+/* ---------- Waveform bars (pasupu/graphics.jsx <Waveform>) ---------- */
+.pp-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pp-wave > i {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--pp-wave-color, color-mix(in oklch, var(--pp-ink) 22%, transparent));
+}
+.pp-wave > i[data-on="true"] {
+  background: var(--pp-pasupu);
+}
+
+/* ---------- Edit timeline: a clip reads as audio, a ruler marks seconds ---------- */
+.pp-track {
+  background-image: linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--pp-line) calc(50% - 0.5px), var(--pp-line) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
+/* Waveform texture inside a clip: fine vertical bars cut out of the speaker
+   colour, solid again on hover so the target is obvious. */
+.pp-clip {
+  -webkit-mask: repeating-linear-gradient(to right, black 0 2px, rgba(0, 0, 0, 0.35) 2px 3px);
+  mask: repeating-linear-gradient(to right, black 0 2px, rgba(0, 0, 0, 0.35) 2px 3px);
+}
+.pp-clip:hover,
+.pp-clip:focus-visible {
+  -webkit-mask: none;
+  mask: none;
+}
+.pp-ruler {
+  height: 6px;
+  background-image:
+    linear-gradient(to right, var(--pp-line) 1px, transparent 1px);
+  background-size: var(--pp-tick, 10%) 100%;
+  -webkit-mask: linear-gradient(to bottom, black 60%, transparent);
+  mask: linear-gradient(to bottom, black 60%, transparent);
+}
+
+/* ---------- Script ribbon: every language in its own script ---------- */
+.pp-script-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+}
+.pp-script-ribbon > span {
+  font-weight: 800;
+  color: color-mix(in oklch, var(--pp-ink) 55%, transparent);
+  transition: color var(--pp-dur-fast) var(--pp-ease-out);
+}
+.pp-script-ribbon > span[data-active="true"] {
+  color: var(--pp-ink);
+}
+
+@media print, (forced-colors: active) {
+  .pp-cropmarks,
+  .pp-watermark,
+  .pp-screen::after {
+    display: none;
+  }
+}

@@ -73,7 +73,7 @@ export default function Timeline({ segments = [], onSeek, activeTime, language }
         )}
       </AnimatePresence>
 
-      <div className="relative h-8 overflow-hidden rounded-md bg-sunken" role="group" aria-label="Dialogue timeline">
+      <div className="pp-track relative h-10 overflow-hidden rounded-md bg-sunken" role="group" aria-label="Dialogue timeline">
         {segments.map((segment) => {
           const start = Number(segment.start) || 0;
           const length = Number(segment.output_duration) || Math.max(0.2, (Number(segment.end) || start) - start);
@@ -86,7 +86,7 @@ export default function Timeline({ segments = [], onSeek, activeTime, language }
               onFocus={() => setHovered({ id: segment.id, warm: true })}
               onBlur={hide}
               aria-label={`Jump to ${formatClock(start)}, ${speakerName(segment.speaker_id)}: ${segment.translated_text}`}
-              className="absolute top-1 bottom-1 min-w-[3px] rounded-sm opacity-85 transition-[opacity,transform] duration-150 hover:scale-y-110 hover:opacity-100 focus-visible:opacity-100"
+              className="pp-clip absolute top-1.5 bottom-1.5 min-w-[3px] rounded-sm opacity-85 transition-[opacity,transform] duration-150 hover:scale-y-110 hover:opacity-100 focus-visible:opacity-100"
               style={{
                 left: `${(start / duration) * 100}%`,
                 width: `${(length / duration) * 100}%`,
@@ -103,6 +103,8 @@ export default function Timeline({ segments = [], onSeek, activeTime, language }
           </motion.span>
         )}
       </div>
+      {/* Ruler: a tick every second, taller every five, like an edit timeline. */}
+      <div className="pp-ruler" style={{ "--pp-tick": `${100 / duration}%` }} aria-hidden="true" />
       <div className="pp-num flex justify-between text-[11px] text-ink-muted">
         <span>0:00</span>
         <span>{formatClock(duration)}</span>

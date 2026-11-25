@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { list, listItem } from "../pasupu/motion";
-import { AlertTriangle, Ban, CheckCircle2, ChevronRight, Clock, Film, LoaderCircle, PenLine, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronRight, Clock, LoaderCircle, PenLine, RefreshCw, Trash2 } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { nativeName } from "../lib/languages";
+import { languageCode } from "../lib/pipeline";
+import { ArtFilm, EmptyState, PageHeader } from "../pasupu/graphics";
 
 function formatDate(seconds) {
   if (!seconds) return "";
@@ -62,17 +65,19 @@ export default function JobHistory({ onSelectJob, currentJobId, onStartNew }) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">History</h1>
-          <p className="text-sm text-ink-muted">Every video dubbed on this server, newest first.</p>
-        </div>
-        <button type="button" onClick={load} className="pp-btn pp-btn-secondary pp-btn-sm" aria-label="Refresh history">
-          <RefreshCw size={14} />
-          Refresh
-        </button>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader
+        eyebrow="Your dubs"
+        title="History"
+        description="Every video dubbed on this server, newest first. Open one to watch, edit or download it again."
+        glyph="చ"
+        action={
+          <button type="button" onClick={load} className="pp-btn pp-btn-secondary pp-btn-sm" aria-label="Refresh history">
+            <RefreshCw size={14} />
+            Refresh
+          </button>
+        }
+      />
 
       {error && (
         <div role="alert" className="pp-callout pp-callout-danger">
@@ -87,18 +92,17 @@ export default function JobHistory({ onSelectJob, currentJobId, onStartNew }) {
           Loading history
         </div>
       ) : jobs.length === 0 ? (
-        <div className="pp-card flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-sunken text-ink-muted">
-            <Film size={22} />
-          </span>
-          <div>
-            <p className="font-semibold">No videos yet</p>
-            <p className="text-sm text-ink-muted">Dubbed videos will show up here so you can watch, edit or download them again.</p>
-          </div>
-          <button type="button" onClick={onStartNew} className="pp-btn pp-btn-primary mt-1">
-            Dub your first video
-          </button>
-        </div>
+        <EmptyState
+          className="pp-card"
+          art={<ArtFilm />}
+          title="No videos yet"
+          body="Dubbed videos will show up here so you can watch, edit or download them again."
+          action={
+            <button type="button" onClick={onStartNew} className="pp-btn pp-btn-primary">
+              Dub your first video
+            </button>
+          }
+        />
       ) : (
         <motion.ul variants={list} initial="initial" animate="animate" className="pp-card divide-y divide-line overflow-hidden">
           {jobs.map((item) => {
@@ -117,20 +121,27 @@ export default function JobHistory({ onSelectJob, currentJobId, onStartNew }) {
                     current ? "bg-pasupu-soft/50" : ""
                   }`}
                 >
-                  {active ? (
-                    <LoaderCircle size={20} className="shrink-0 animate-spin text-ink-muted" />
-                  ) : (
-                    <Icon size={20} className={`shrink-0 ${status.className}`} />
-                  )}
+                  {/* Poster: a little screen showing the language it was dubbed into. */}
+                  <span className="pp-screen flex h-12 w-20 shrink-0 items-center justify-center rounded-lg shadow-none">
+                    <span className="pp-perfs absolute inset-x-0 top-0.5 h-1.5" />
+                    <span className="pp-perfs absolute inset-x-0 bottom-0.5 h-1.5" />
+                    <span lang={languageCode(item.target_language) || "te"} className="pp-script-word relative text-[13px] font-extrabold text-pasupu">
+                      {nativeName(item.target_language)}
+                    </span>
+                  </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{item.video_name || "Untitled video"}</p>
-                    <p className="pp-hint">
-                      {active ? `${item.stage} · ${item.progress}%` : status.label} · into {item.target_language}
+                    <p className="truncate text-[15px] font-semibold">{item.video_name || "Untitled video"}</p>
+                    <p className="pp-hint mt-0.5">
+                      into {item.target_language}
                       {item.segments_count ? ` · ${item.segments_count} lines` : ""}
-                      {item.speakers_count ? ` · ${item.speakers_count} speakers` : ""}
+                      {item.speakers_count ? ` · ${item.speakers_count} ${item.speakers_count === 1 ? "speaker" : "speakers"}` : ""}
                       {item.created_at && ` · ${formatDate(item.created_at)}`}
                     </p>
                   </div>
+                  <span className={`hidden shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs font-medium sm:inline-flex ${status.className}`}>
+                    {active ? <LoaderCircle size={13} className="animate-spin" /> : <Icon size={13} />}
+                    {active ? `${item.progress}%` : status.label}
+                  </span>
                   {!active && (
                     <button
                       type="button"

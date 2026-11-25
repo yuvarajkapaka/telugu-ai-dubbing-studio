@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, BookOpen, Check, KeyRound, LoaderCircle, Mic, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { apiFetch, getApiKey, mediaUrl, setApiKey } from "../lib/api";
 import { languageCode } from "../lib/pipeline";
+import { ArtGlossary, ArtVoices, EmptyState, PageHeader } from "../pasupu/graphics";
 
 function Section({ title, hint, icon: Icon, children, action }) {
   return (
@@ -106,9 +107,12 @@ function GlossaryEditor({ languages }) {
           <LoaderCircle size={15} className="animate-spin" /> Loading glossary
         </p>
       ) : entries.length === 0 ? (
-        <p className="rounded-xl bg-sunken px-4 py-6 text-center text-sm text-ink-muted">
-          No terms yet. Add brand, product and people names whose spelling matters.
-        </p>
+        <EmptyState
+          className="rounded-xl bg-sunken/60 py-8"
+          art={<ArtGlossary />}
+          title="No terms yet"
+          body="Add brand, product and people names whose spelling matters."
+        />
       ) : (
         <ul className="space-y-2">
           {entries.map((entry, index) => (
@@ -202,9 +206,12 @@ function SavedVoices({ voices, onChanged }) {
       icon={Mic}
     >
       {voices.length === 0 ? (
-        <p className="rounded-xl bg-sunken px-4 py-6 text-center text-sm text-ink-muted">
-          No saved voices yet. Open a finished video and use the bookmark next to a speaker.
-        </p>
+        <EmptyState
+          className="rounded-xl bg-sunken/60 py-8"
+          art={<ArtVoices />}
+          title="No saved voices yet"
+          body="Open a finished video and use the bookmark next to a speaker."
+        />
       ) : (
         <ul className="space-y-2">
           {voices.map((voice) => (
@@ -246,11 +253,13 @@ function SavedVoices({ voices, onChanged }) {
 
 export default function LibraryPanel({ languages, voices, onVoicesChanged, onAccessChanged }) {
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Library</h1>
-        <p className="text-sm text-ink-muted">Settings that carry across every video.</p>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader
+        eyebrow="Reusable"
+        title="Library"
+        description="Name spellings, saved voices and access that carry across every video."
+        glyph="గ్ర"
+      />
       <GlossaryEditor languages={languages} />
       <SavedVoices voices={voices} onChanged={onVoicesChanged} />
       <ServerAccess onChanged={onAccessChanged} />
